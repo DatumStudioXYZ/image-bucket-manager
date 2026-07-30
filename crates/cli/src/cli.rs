@@ -10,6 +10,7 @@ use crate::{
     ImageFolder, OverridePolicy, ResolvedConfig,
 };
 use crate::errors::{Error, Result};
+use crate::extract;
 
 #[derive(Parser)]
 #[command(name = "im", about = "Upload and manage images in S3-compatible buckets")]
@@ -81,6 +82,20 @@ pub enum Commands {
     },
     /// Interactively create a .im.toml configuration file
     Init,
+    /// Extract images referenced by wiki links from text files
+    Extract {
+        /// Files or directories to scan (default: current directory)
+        paths: Vec<PathBuf>,
+        /// Preferred size variant (default: "original")
+        #[arg(short, long, default_value = "original")]
+        size: String,
+        /// Preferred format (default: "webp")
+        #[arg(short, long, default_value = "webp")]
+        format: String,
+        /// Output directory for downloaded images (default: .images)
+        #[arg(short, long, default_value = ".images")]
+        output: PathBuf,
+    },
 }
 
 pub async fn dispatch(cli: &Cli) -> Result<()> {
@@ -102,6 +117,10 @@ pub async fn dispatch(cli: &Cli) -> Result<()> {
         Commands::DryRun { dir } => run_dry_run(cli, dir).await,
         Commands::Run { dir } => run_run(cli, dir).await,
         Commands::Watch { dir } => run_watch(cli, dir).await,
+        Commands::Extract { paths, size, format, output } => {
+            let config = build_bucket_config(cli);
+            run_extract(paths, size, format, output, &config).await
+        }
     }
 }
 
@@ -475,6 +494,37 @@ async fn run_watch(cli: &Cli, dir: &Path) -> Result<()> {
     })
     .await
     .map_err(|e| Error::Other(format!("Watcher task failed: {e}")))?;
+
+    Ok(())
+}
+
+async fn run_extract(
+    paths: &[PathBuf],
+    size: &str,
+    format: &str,
+    output: &Path,
+    config: &BucketConfig,
+) -> Result<()> {
+    let client = create_aws_s3_client(config).await?;
+    let scan_paths = if paths.is_empty() {
+        vec![std::env::current_dir().map_err(|e| Error::Other(e.to_string()))?]
+    } else {
+        paths.to_vec()
+    };
+
+    let summary = extract::download_wiki_images(&client, &scan_paths, size, format, output).await?;
+
+    println!("Scanned {} files", summary.files_scanned);
+    println!("Found {} wiki links", summary.links_found);
+    println!("Downloaded {} images", summary.downloaded);
+    println!("Skipped (cached) {}", summary.skipped_cached);
+    println!("Skipped (not found) {}", summary.skipped_missing);
+
+    if !summary.errors.is_empty() {
+        for err in &summary.errors {
+            eprintln!("  Error: {err}");
+        }
+    }
 
     Ok(())
 }

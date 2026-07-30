@@ -1,0 +1,28 @@
+{
+  "name": "@image-bucket/core",
+  "version": "0.0.0-alpha1",
+  "description": "Core types and URL resolution for image-bucket-manager",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "js-yaml": "^4.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "@types/js-yaml": "^4.0.9"
+  },
+  "license": "MIT"
+}

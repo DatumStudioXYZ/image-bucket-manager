@@ -1,0 +1,75 @@
+mod protocol;
+mod transport;
+
+use std::path::PathBuf;
+
+use clap::Parser;
+use image_uploader::{
+    create_aws_s3_client, find_in_dir, parse_file, resolve_config, CliOverrides, EnvVars,
+};
+
+use crate::protocol::ServerState;
+use crate::transport::{run_http_transport, run_stdio_transport};
+
+#[derive(Parser)]
+#[command(name = "image-bucket-mcp", about = "MCP server for image bucket access")]
+struct Cli {
+    /// Working directory for .im.toml config
+    #[arg(short, long, default_value = ".")]
+    dir: PathBuf,
+
+    /// Transport: stdio, http, or both
+    #[arg(short, long, default_value = "stdio")]
+    transport: String,
+
+    /// HTTP port (only used with http or both transports)
+    #[arg(short, long, default_value_t = 3100)]
+    port: u16,
+}
+
+#[tokio::main]
+async fn main() {
+    let cli = Cli::parse();
+
+    let resolved = resolve_config_from_dir(&cli.dir);
+    let bucket_config = resolved.to_bucket_config();
+    let client = match create_aws_s3_client(&bucket_config).await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Failed to create S3 client: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let state = ServerState::new(client);
+
+    match cli.transport.as_str() {
+        "stdio" => run_stdio_transport(state).await,
+        "http" => run_http_transport(state, cli.port).await,
+        "both" => {
+            let state2 = state.clone();
+            let http = tokio::spawn(run_http_transport(state2, cli.port));
+            run_stdio_transport(state).await;
+            let _ = http.await;
+        }
+        other => {
+            eprintln!("Unknown transport: {other}. Use stdio, http, or both.");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn resolve_config_from_dir(dir: &PathBuf) -> image_uploader::ResolvedConfig {
+    let cli_overrides = CliOverrides {
+        bucket: None,
+        access_key: None,
+        secret_key: None,
+        region: None,
+        endpoint: None,
+        working_dir: Some(dir.clone()),
+    };
+    let env = EnvVars::from_env();
+    let file_path = find_in_dir(dir);
+    let file = file_path.as_ref().and_then(|p| parse_file(p).ok());
+    resolve_config(cli_overrides, file, &env)
+}

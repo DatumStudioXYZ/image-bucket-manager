@@ -107,3 +107,27 @@
 - **`dialoguer` dependency**: Added for interactive prompts (Select, Input, Confirm).
 
 - **Config serialization** (`src/config_file.rs`): Added `Serialize` derives with `skip_serializing_if` to `FileConfig`, `SizeEntry`, and `AiConfig` so `toml::to_string_pretty` produces a clean TOML output without `null` values.
+
+---
+
+## Phase 8 — Workspace Restructure, Wiki Links, MCP Server & Frontend SDKs
+
+**Why:** The project needed to grow from a single Rust CLI into an ecosystem — with an MCP server for AI agents to access the bucket, frontend SDKs for web apps in React/Svelte/Solid/Leptos, and a wiki-link extractor for markdown workflows.
+
+**How:**
+
+- **Cargo workspace restructure**: Converted root into a virtual workspace with `crates/cli/`, `crates/mcp-server/`, and `crates/leptos/` as members. Existing code moved to `crates/cli/` without changes.
+
+- **`im extract` command** (`crates/cli/src/extract.rs`): Scans text files for `[[base_name]]`, `[[base_name|size]]`, and `[[base_name|size|format]]` wiki-link patterns via regex. Downloads missing images from S3 to `.images/` with fallback to `original` size. Skips cached files, ignores hidden directories and binary files. 10 unit tests.
+
+- **MCP server** (`crates/mcp-server/`): Standalone binary implementing the Model Context Protocol over stdio and HTTP+SSE transport (axum). Exposes resources `image-bucket://catalog` and `image-bucket://{name}/metadata`, plus tools `list_images`, `get_image_info`, `search_images`, `resolve_wiki_link`, and `download_image`. Reads `.im.toml` config from the working directory.
+
+- **`@image-bucket/core`** (`packages/core/`): TypeScript zero-dependency package providing `ImageClient(baseUrl)` — constructs public URLs for image variants (`{baseUrl}/{name}-{size}.{format}`), fetches JSON metadata and YAML catalog from the public bucket.
+
+- **`@image-bucket/react`** (`packages/react/`): `<ImageClientProvider>`, `<Image base="..." />`, `useImage()` hook — all wrapping the core client.
+
+- **`@image-bucket/svelte`** (`packages/svelte/`): `setClient()`, `<Image base="..." />` Svelte component, `createImageStore()` reactive store.
+
+- **`@image-bucket/solid`** (`packages/solid/`): `<ImageClientProvider>`, `<Image base="..." />`, `createImage()` primitive using Solid signals and resources.
+
+- **`image-bucket-leptos`** (`crates/leptos/`): Rust WASM crate providing `<ImageClientProvider base_url="...">`, `<Image base="..." />`, and `use_image()` hook — makes direct HTTP requests via `gloo-net` to the public bucket URL.

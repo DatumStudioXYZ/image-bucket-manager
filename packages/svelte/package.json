@@ -1,0 +1,31 @@
+{
+  "name": "@image-bucket/svelte",
+  "version": "0.0.0-alpha1",
+  "description": "Svelte bindings for image-bucket-manager",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@image-bucket/core": "0.0.0-alpha1"
+  },
+  "peerDependencies": {
+    "svelte": "^4.0 || ^5.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "svelte": "^5.0.0"
+  },
+  "license": "MIT"
+}

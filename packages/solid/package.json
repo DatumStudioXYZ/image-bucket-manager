@@ -1,0 +1,31 @@
+{
+  "name": "@image-bucket/solid",
+  "version": "0.0.0-alpha1",
+  "description": "SolidJS bindings for image-bucket-manager",
+  "type": "module",
+  "main": "./dist/index.jsx",
+  "module": "./dist/index.jsx",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.jsx",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@image-bucket/core": "0.0.0-alpha1"
+  },
+  "peerDependencies": {
+    "solid-js": "^1.9"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "solid-js": "^1.9.0"
+  },
+  "license": "MIT"
+}

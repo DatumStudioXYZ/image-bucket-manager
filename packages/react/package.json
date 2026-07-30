@@ -1,0 +1,32 @@
+{
+  "name": "@image-bucket/react",
+  "version": "0.0.0-alpha1",
+  "description": "React bindings for image-bucket-manager",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@image-bucket/core": "0.0.0-alpha1"
+  },
+  "peerDependencies": {
+    "react": "^18.0 || ^19.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "react": "^19.0.0",
+    "@types/react": "^19.0.0"
+  },
+  "license": "MIT"
+}

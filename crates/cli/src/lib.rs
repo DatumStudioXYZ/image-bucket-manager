@@ -15,6 +15,7 @@ pub mod cli;
 mod config;
 mod config_file;
 mod errors;
+mod extract;
 mod folder;
 mod init;
 mod hash_utils;

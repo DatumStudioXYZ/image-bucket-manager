@@ -1,0 +1,16 @@
+[package]
+name = "image-bucket-mcp"
+version = "0.0.0-alpha1"
+edition = "2024"
+
+[dependencies]
+image_uploader = { path = "../cli" }
+serde_yaml = "0.9"
+tokio = { version = "1.44", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+clap = { version = "4", features = ["derive"] }
+axum = "0.8"
+tower-http = { version = "0.6", features = ["cors"] }
+futures-util = "0.3"
+async-stream = "0.3"
