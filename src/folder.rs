@@ -50,7 +50,7 @@ impl ImageFolder {
             }
             let file_name = path
                 .file_name()
-                .map_or(true, |n| n.to_string_lossy().starts_with('.'));
+                .is_none_or(|n| n.to_string_lossy().starts_with('.'));
             if file_name {
                 continue;
             }

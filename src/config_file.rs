@@ -85,9 +85,9 @@ mod tests {
         let ai = config.ai.unwrap();
         assert_eq!(ai.provider.unwrap(), "gemini");
         assert_eq!(ai.api_key.unwrap(), "test-key");
-        assert_eq!(ai.remove_sensitive.unwrap(), true);
+        assert!(ai.remove_sensitive.unwrap());
         assert_eq!(ai.keywords.unwrap(), vec!["Smith", "Jane"]);
-        assert_eq!(ai.describe.unwrap(), true);
+        assert!(ai.describe.unwrap());
     }
 
     #[test]

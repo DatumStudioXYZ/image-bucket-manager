@@ -7,9 +7,11 @@
 //! - [`DefaultSizesBuilder`]: A builder for specifying additional image sizes.
 //! - [`OverridePolicy`]: Specifies how to handle existing files.
 //! - [`upload_image_variants`]: The main function that performs image processing and uploading.
+//! - [`run_batch`]: Batch upload all images from a directory using [`ImageFolder`].
 //! - [`Error`] and [`Result`]: Error type and result alias.
 
 mod bucket_client;
+pub mod cli;
 mod config;
 mod config_file;
 mod errors;
@@ -21,6 +23,7 @@ mod metadata;
 mod uploader;
 
 pub use bucket_client::{create_aws_s3_client, AwsS3Client, BucketClient};
+pub use cli::{Cli, Commands};
 pub use config::{
     AiProvider, AiSettings, BucketConfig, CliOverrides, DefaultSizesBuilder, EnvVars,
     OverridePolicy, ResolvedConfig, resolve_config,
@@ -36,6 +39,10 @@ pub use std::path::{Path, PathBuf};
 pub use metadata::remove_from_picture_yaml;
 pub use uploader::{delete_image, upload_image_variants};
 
+#[deprecated(
+    since = "0.0.0-alpha1",
+    note = "Use run_batch or ImageFolder + upload_image_variants directly"
+)]
 pub async fn process_directory(path: impl AsRef<Path>, config: &BucketConfig) -> Result<()> {
     let entries = std::fs::read_dir(path)?;
 
@@ -57,4 +64,41 @@ pub async fn process_directory(path: impl AsRef<Path>, config: &BucketConfig) ->
     }
 
     Ok(())
+}
+
+/// Scan a directory and upload all image files using `ImageFolder`.
+/// Returns `(uploaded_count, failed_count)`.
+pub async fn run_batch(
+    dir: impl AsRef<Path>,
+    client: &impl BucketClient,
+    sizes: &[(String, u32)],
+) -> Result<(u32, u32)> {
+    let folder = ImageFolder::new(dir.as_ref().to_path_buf());
+    folder.ensure_dirs()?;
+    let entries = folder.scan()?;
+
+    if entries.is_empty() {
+        return Ok((0, 0));
+    }
+
+    let sizes_ref: Vec<(&str, u32)> = sizes.iter().map(|(l, w)| (l.as_str(), *w)).collect();
+
+    let mut uploaded = 0u32;
+    let mut failed = 0u32;
+
+    for path in entries {
+        match upload_image_variants(&path, client, &sizes_ref, Some(OverridePolicy::Existing)).await
+        {
+            Ok(_) => {
+                folder.move_to_processed(&path)?;
+                uploaded += 1;
+            }
+            Err(e) => {
+                folder.move_to_failed(&path, &e.to_string())?;
+                failed += 1;
+            }
+        }
+    }
+
+    Ok((uploaded, failed))
 }
