@@ -13,6 +13,7 @@ mod bucket_client;
 mod config;
 mod config_file;
 mod errors;
+mod folder;
 mod hash_utils;
 mod image;
 mod image_processor;
@@ -25,6 +26,10 @@ pub use config::{
     OverridePolicy, ResolvedConfig, resolve_config,
 };
 pub use config_file::{find_in_dir, parse_file, AiConfig, FileConfig, SizeEntry};
+pub use folder::{
+    is_image_file, ImageEntry, ImageFolder, DEFAULT_DIR, FAILED_DIR, IMAGE_EXTENSIONS,
+    PROCESSED_DIR,
+};
 pub use errors::{Error, Result};
 pub use image::{ImageDetail, UploadPayload};
 pub use std::path::{Path, PathBuf};
