@@ -2,19 +2,18 @@ use serde::Serialize;
 
 /// Details for an individual uploaded image variant.
 #[derive(Serialize, Debug)]
-pub struct ImageDetail<'a> {
+pub struct ImageDetail {
     /// The S3 object key for the image.
-    pub key: &'a str,
+    pub key: String,
     /// The size label (e.g. "original", "large", etc.).
-    pub size: &'a str,
+    pub size: String,
     /// The image format (e.g. "avif", "webp").
-    pub format: &'a str,
-    /// bytes of the image
-    bytes: &'a [u8],
+    pub format: String,
 }
 
+/// Payload returned after uploading image variants.
 #[derive(Serialize, Debug)]
-pub struct Image<'a> {
-    hash: &'a [u8],
-    images: Vec<ImageDetail<'a>>,
+pub struct UploadPayload {
+    pub original_hash: String,
+    pub images: Vec<ImageDetail>,
 }

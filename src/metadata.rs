@@ -1,7 +1,15 @@
 use crate::bucket_client::BucketClient;
 use crate::errors::Result;
+use crate::image::UploadPayload;
+use serde::{Deserialize, Serialize};
 use serde_json;
 use serde_yaml;
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct PictureRecord {
+    pub base_name: String,
+    pub hash: String,
+}
 
 /// Create and upload a JSON payload containing image details
 pub async fn upload_json_metadata(

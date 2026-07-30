@@ -2,14 +2,11 @@ use crate::bucket_client::BucketClient;
 use crate::config::OverridePolicy;
 use crate::errors::{Error, Result};
 use crate::hash_utils;
+use crate::image::{ImageDetail, UploadPayload};
 use crate::image_processor;
 use crate::metadata;
 use image::DynamicImage;
 use std::path::Path;
-
-trait Uploader {
-    async fn upload(&self, client: &impl BucketClient) -> Result<()>;
-}
 
 /// Asynchronously uploads image variants to S3, uploads a JSON payload,
 /// and updates the `picture.yml` metadata file.

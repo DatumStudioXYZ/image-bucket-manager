@@ -104,15 +104,26 @@ impl BucketClient for AwsS3Client {
     /// Result<Option<Vec<u8>>> containing the object's bytes if found,
     /// None if the object doesn't exist, or an S3UploaderError on failure
     async fn get_object(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let output = self
+        match self
             .client
             .get_object()
             .bucket(&self.bucket)
             .key(key)
             .send()
-            .await?;
-        let data = output.body.collect().await?;
-        Ok(Some(data.into_bytes().to_vec()))
+            .await
+        {
+            Ok(output) => {
+                let data = output.body.collect().await?;
+                Ok(Some(data.into_bytes().to_vec()))
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                if msg.contains("NoSuchKey") || msg.contains("NotFound") {
+                    return Ok(None);
+                }
+                return Err(e.into());
+            }
+        }
     }
 
     /// Deletes an object from S3 at the specified key.
