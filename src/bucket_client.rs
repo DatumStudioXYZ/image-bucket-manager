@@ -4,17 +4,18 @@ use aws_sdk_s3::{
     primitives::ByteStream,
     {Client, config::Region},
 };
+use std::future::Future;
 
 /// S3Client trait defines the interface for interacting with S3-compatible storage
-pub(crate) trait BucketClient {
+pub trait BucketClient {
     /// Uploads data to the specified key.
-    async fn upload(&self, key: &str, data: Vec<u8>) -> Result<()>;
+    fn upload(&self, key: &str, data: Vec<u8>) -> impl Future<Output = Result<()>> + Send;
     /// Checks if an object exists for the specified key.
-    async fn object_exists(&self, key: &str) -> Result<bool>;
+    fn object_exists(&self, key: &str) -> impl Future<Output = Result<bool>> + Send;
     /// Retrieves the object for the specified key, if it exists.
-    async fn get_object(&self, key: &str) -> Result<Option<Vec<u8>>>;
+    fn get_object(&self, key: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
     /// Deletes the object for the specified key.
-    async fn delete_object(&self, key: &str) -> Result<()>;
+    fn delete_object(&self, key: &str) -> impl Future<Output = Result<()>> + Send;
     /// Returns the bucket name.
     fn bucket(&self) -> &str;
 }
@@ -86,9 +87,10 @@ impl BucketClient for AwsS3Client {
             Ok(_) => Ok(true),
             Err(e) => {
                 if e.to_string().contains("NotFound") {
-                    return Ok(false);
+                    Ok(false)
+                } else {
+                    Err(e.into())
                 }
-                return Err(e.into());
             }
         }
     }
@@ -119,9 +121,10 @@ impl BucketClient for AwsS3Client {
             Err(e) => {
                 let msg = e.to_string();
                 if msg.contains("NoSuchKey") || msg.contains("NotFound") {
-                    return Ok(None);
+                    Ok(None)
+                } else {
+                    Err(e.into())
                 }
-                return Err(e.into());
             }
         }
     }
@@ -171,10 +174,10 @@ pub(crate) async fn create_aws_s3_client(s3_config: &BucketConfig) -> Result<Aws
     } else {
         config_loader = config_loader.region(Region::new("us-east-1".to_string()));
     }
-    if let Some(url) = s3_config.endpoint_url() {
-        if url != "aws" {
-            config_loader = config_loader.endpoint_url(url);
-        }
+    if let Some(url) = s3_config.endpoint_url()
+        && url != "aws"
+    {
+        config_loader = config_loader.endpoint_url(url);
     }
     let credentials = Credentials::new(
         s3_config.access_key().to_string(),
@@ -207,5 +210,4 @@ mod tests {
         assert_eq!(client.bucket, "test-bucket");
     }
 
-    // MockS3Client for unit testing is defined in uploader.rs tests.
 }

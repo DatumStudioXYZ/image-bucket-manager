@@ -2,8 +2,6 @@ use crate::bucket_client::BucketClient;
 use crate::errors::Result;
 use crate::image::UploadPayload;
 use serde::{Deserialize, Serialize};
-use serde_json;
-use serde_yaml;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct PictureRecord {

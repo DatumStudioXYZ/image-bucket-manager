@@ -1,6 +1,6 @@
 use std::marker::PhantomData;
 
-/// S3 configuration for the uploader.
+/// Configuration for connecting to an S3-compatible bucket.
 /// All fields are required and stored privately.
 ///
 /// The `endpoint_url` field is optional and defaults to `"aws"`,
@@ -49,7 +49,7 @@ impl Default for Unset {
     }
 }
 
-/// Builder for `S3Config`.
+/// Typestate builder for `BucketConfig`.
 /// Three type parameters track whether the required fields have been set:
 /// - Bucket: whether the bucket is provided
 /// - AccessKey: whether the access key is provided
@@ -66,7 +66,7 @@ pub struct S3ConfigBuilder<Bucket, AccessKey, SecretKey> {
 }
 
 impl BucketConfig {
-    /// Returns a new builder for constructing an `S3Config`.
+    /// Returns a new builder for constructing a `BucketConfig`.
     pub fn builder() -> S3ConfigBuilder<Unset, Unset, Unset> {
         S3ConfigBuilder {
             bucket: None,
@@ -147,8 +147,8 @@ impl<Bucket, AccessKey, SecretKey> S3ConfigBuilder<Bucket, AccessKey, SecretKey>
 
 // The build() method is only available if all required fields are Set.
 impl S3ConfigBuilder<Set, Set, Set> {
-    /// Builds the `S3Config`. Since this impl exists only when all required fields are provided,
-    /// the call to build() will only compile if `bucket`, `access_key`, and `secret_key` are set.
+    /// Builds the `BucketConfig`. Since this impl exists only when all required fields are provided,
+    /// the call to `build()` will only compile if `bucket`, `access_key`, and `secret_key` are set.
     pub fn build(self) -> BucketConfig {
         BucketConfig {
             bucket: self.bucket.expect("Bucket is guaranteed to be set"),
@@ -184,18 +184,13 @@ impl DefaultSizesBuilder {
 }
 
 /// Override policy for handling existing files.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub enum OverridePolicy {
     /// Remove existing files and update the record.
     Existing,
     /// Do not override existing files.
+    #[default]
     None,
-}
-
-impl Default for OverridePolicy {
-    fn default() -> Self {
-        OverridePolicy::None
-    }
 }
 
 /// A record in the `picture.yml` file.

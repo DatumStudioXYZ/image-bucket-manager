@@ -1,7 +1,7 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Details for an individual uploaded image variant.
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct ImageDetail {
     /// The S3 object key for the image.
     pub key: String,
@@ -12,7 +12,7 @@ pub struct ImageDetail {
 }
 
 /// Payload returned after uploading image variants.
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct UploadPayload {
     pub original_hash: String,
     pub images: Vec<ImageDetail>,

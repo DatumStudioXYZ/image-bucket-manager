@@ -17,11 +17,11 @@ pub fn compute_hash<T: AsRef<[u8]>>(data: T) -> String {
 
 fn compute(data: &[u8]) -> String {
     let mut hasher = Hasher::new();
-    let hash = hasher.update(data);
-    let data = hash.finalize();
-    let data = data.as_bytes();
+    hasher.update(data);
+    let output = hasher.finalize();
+    let bytes = output.as_bytes();
 
-    base32::encode(Crockford, &data[..6])
+    base32::encode(Crockford, &bytes[..6])
 }
 
 #[cfg(test)]
