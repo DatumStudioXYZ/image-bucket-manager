@@ -85,4 +85,25 @@
   - `test_run_single_file_uploaded_to_processed`: A valid 2×2 PNG is uploaded (avif, webp, json, yml) and the source file is moved to `processed/` with a timestamp.
   - `test_run_mixed_success_failure`: Two files with `fail_after=4` — first file's 4 uploads succeed (→ `processed/`), second file's first upload fails (→ `failed/` with `.error` sidecar).
   - `test_run_dispatch_empty_dir`: End-to-end test through `dispatch()` with dummy credentials, verifying the "Nothing to upload" early return.
-  - `test_dry_run_nonexistent_dir`: Verifies `dry-run --dir /nonexistent` returns an error from `scan_with_details`.
+   - `test_dry_run_nonexistent_dir`: Verifies `dry-run --dir /nonexistent` returns an error from `scan_with_details`.
+
+---
+
+## Phase 7 — Init Command: Interactive Config Generation
+
+**Why:** Setting up a `.im.toml` file by hand requires knowing the schema. A guided wizard reduces friction and prevents config errors.
+
+**How:**
+
+- **`im init` command** (`src/init.rs`): Interactive CLI wizard that creates `.im.toml` by asking questions with multiple-choice selection. Checks for existing `.im.toml` before overwriting.
+
+- **Questions asked:**
+  - Bucket name (text input)
+  - Region (defaults to `us-east-1`)
+  - S3-compatible endpoint — multiple choice: AWS, Cloudflare R2 (prompts for account ID), Backblaze B2, MinIO, or Custom URL
+  - Image sizes — presets: Large+Medium (1024/512), Large+Medium+Thumb (1920/1024/320), or custom (loop to add label/width pairs)
+  - AI config — opt-in with provider (OpenAI/Gemini), API key, keyword redaction, and description generation
+
+- **`dialoguer` dependency**: Added for interactive prompts (Select, Input, Confirm).
+
+- **Config serialization** (`src/config_file.rs`): Added `Serialize` derives with `skip_serializing_if` to `FileConfig`, `SizeEntry`, and `AiConfig` so `toml::to_string_pretty` produces a clean TOML output without `null` values.

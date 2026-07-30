@@ -16,6 +16,7 @@ mod config;
 mod config_file;
 mod errors;
 mod folder;
+mod init;
 mod hash_utils;
 mod image;
 mod image_processor;
@@ -24,6 +25,7 @@ mod uploader;
 
 pub use bucket_client::{create_aws_s3_client, AwsS3Client, BucketClient};
 pub use cli::{Cli, Commands};
+pub use init::run_init;
 pub use config::{
     AiProvider, AiSettings, BucketConfig, CliOverrides, DefaultSizesBuilder, EnvVars,
     OverridePolicy, ResolvedConfig, resolve_config,

@@ -6,8 +6,8 @@ use notify_debouncer_mini::new_debouncer;
 
 use crate::{
     create_aws_s3_client, delete_image, find_in_dir, is_image_file, parse_file, resolve_config,
-    upload_image_variants, BucketClient, BucketConfig, CliOverrides, EnvVars, ImageFolder,
-    OverridePolicy, ResolvedConfig,
+    run_init, upload_image_variants, BucketClient, BucketConfig, CliOverrides, EnvVars,
+    ImageFolder, OverridePolicy, ResolvedConfig,
 };
 use crate::errors::{Error, Result};
 
@@ -79,6 +79,8 @@ pub enum Commands {
         #[arg(long, default_value = ".images")]
         dir: PathBuf,
     },
+    /// Interactively create a .im.toml configuration file
+    Init,
 }
 
 pub async fn dispatch(cli: &Cli) -> Result<()> {
@@ -95,6 +97,7 @@ pub async fn dispatch(cli: &Cli) -> Result<()> {
             let config = build_bucket_config(cli);
             run_delete(base_name, &config).await
         }
+        Commands::Init => run_init(),
         Commands::ConfigCheck { dir } => run_config_check(cli, dir).await,
         Commands::DryRun { dir } => run_dry_run(cli, dir).await,
         Commands::Run { dir } => run_run(cli, dir).await,
