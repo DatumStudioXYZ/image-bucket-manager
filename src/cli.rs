@@ -499,6 +499,79 @@ fn format_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{DEFAULT_DIR, FAILED_DIR, PROCESSED_DIR};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    // ── Mock S3 client ──────────────────────────────────────────────────
+
+    struct MockBucketClient {
+        bucket: String,
+        objects: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+        upload_calls: Arc<AtomicU32>,
+        fail_after: u32,
+    }
+
+    impl MockBucketClient {
+        fn new(bucket: &str, fail_after: u32) -> Self {
+            Self {
+                bucket: bucket.to_string(),
+                objects: Arc::new(Mutex::new(HashMap::new())),
+                upload_calls: Arc::new(AtomicU32::new(0)),
+                fail_after,
+            }
+        }
+    }
+
+    impl BucketClient for MockBucketClient {
+        async fn upload(&self, key: &str, data: Vec<u8>) -> Result<()> {
+            let calls = self.upload_calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if calls > self.fail_after {
+                return Err(crate::errors::Error::Other("mock upload failure".into()));
+            }
+            self.objects.lock().unwrap().insert(key.to_string(), data);
+            Ok(())
+        }
+
+        async fn object_exists(&self, key: &str) -> Result<bool> {
+            Ok(self.objects.lock().unwrap().contains_key(key))
+        }
+
+        async fn get_object(&self, key: &str) -> Result<Option<Vec<u8>>> {
+            Ok(self.objects.lock().unwrap().get(key).cloned())
+        }
+
+        async fn delete_object(&self, key: &str) -> Result<()> {
+            self.objects.lock().unwrap().remove(key);
+            Ok(())
+        }
+
+        async fn list_objects(&self, _prefix: &str) -> Result<Vec<String>> {
+            Ok(self.objects.lock().unwrap().keys().cloned().collect())
+        }
+
+        fn bucket(&self) -> &str {
+            &self.bucket
+        }
+    }
+
+    // ── Helpers ─────────────────────────────────────────────────────────
+
+    fn create_test_image(path: &std::path::Path) {
+        let img = image::RgbaImage::new(2, 2);
+        img.save(path).unwrap();
+    }
+
+    fn setup_folder() -> (tempfile::TempDir, PathBuf, ImageFolder) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(DEFAULT_DIR);
+        let folder = ImageFolder::new(root.clone());
+        folder.ensure_dirs().unwrap();
+        (dir, root, folder)
+    }
+
+    // ── Existing tests ──────────────────────────────────────────────────
 
     #[test]
     fn test_format_size_kb() {
@@ -532,10 +605,97 @@ mod tests {
 
     #[test]
     fn test_applicable_sizes_exact() {
-        // 1024 == target_width, should be excluded (must be >)
         let sizes = vec![("large".to_string(), 1024)];
         let result = applicable_sizes(1024, &sizes);
         assert_eq!(result, vec!["original"]);
+    }
+
+    // ── Step 4: `run` command tests ─────────────────────────────────────
+
+    #[tokio::test]
+    async fn test_run_empty_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(DEFAULT_DIR);
+        let folder = ImageFolder::new(root.clone());
+        folder.ensure_dirs().unwrap();
+
+        let client = MockBucketClient::new("test-bucket", u32::MAX);
+        let sizes: Vec<(String, u32)> =
+            vec![("large".to_string(), 1024), ("medium".to_string(), 512)];
+
+        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.unwrap();
+        assert_eq!(uploaded, 0);
+        assert_eq!(failed, 0);
+    }
+
+    #[tokio::test]
+    async fn test_run_single_file_uploaded_to_processed() {
+        let (_dir, root, _folder) = setup_folder();
+        create_test_image(&root.join("test.png"));
+
+        let client = MockBucketClient::new("test-bucket", u32::MAX);
+        let sizes: Vec<(String, u32)> = vec![("large".to_string(), 1024)];
+
+        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.unwrap();
+        assert_eq!(uploaded, 1);
+        assert_eq!(failed, 0);
+
+        // File moved to processed/
+        let processed_dir = root.join(PROCESSED_DIR);
+        let entries: Vec<_> = std::fs::read_dir(&processed_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        assert_eq!(entries.len(), 1);
+        let p = entries[0].path();
+        let name = p.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("test_"));
+    }
+
+    #[tokio::test]
+    async fn test_run_mixed_success_failure() {
+        let (_dir, root, _folder) = setup_folder();
+        create_test_image(&root.join("ok.png"));
+        create_test_image(&root.join("bad.png"));
+
+        // Each file does 4 upload calls (avif, webp, json, yml).
+        // fail_after = 4 means the first file's 4 uploads succeed,
+        // and the second file's first upload fails.
+        let client = MockBucketClient::new("test-bucket", 4);
+        let sizes: Vec<(String, u32)> = vec![("large".to_string(), 1024)];
+
+        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.unwrap();
+        assert_eq!(uploaded, 1);
+        assert_eq!(failed, 1);
+
+        // One file in processed/, one in failed/ (plus .error sidecar)
+        let processed_entries: Vec<_> = std::fs::read_dir(root.join(PROCESSED_DIR))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        let failed_entries: Vec<_> = std::fs::read_dir(root.join(FAILED_DIR))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        assert!(!processed_entries.is_empty(), "expected files in processed/");
+        assert!(!failed_entries.is_empty(), "expected files in failed/");
+    }
+
+    #[tokio::test]
+    async fn test_run_dispatch_empty_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = Cli {
+            bucket: Some("test-bucket".into()),
+            access_key: Some("test-key".into()),
+            secret_key: Some("test-secret".into()),
+            region: Some("us-east-1".into()),
+            endpoint: Some("http://localhost:0".into()),
+            command: Commands::Run {
+                dir: dir.path().to_path_buf(),
+            },
+        };
+        let result = dispatch(&cli).await;
+        assert!(result.is_ok());
     }
 
     #[tokio::test]
@@ -551,5 +711,20 @@ mod tests {
         };
         let result = dispatch(&cli).await;
         assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_dry_run_nonexistent_dir() {
+        let dir = std::path::PathBuf::from("/nonexistent_test_dir_im");
+        let cli = Cli {
+            bucket: None,
+            access_key: None,
+            secret_key: None,
+            region: None,
+            endpoint: None,
+            command: Commands::DryRun { dir: dir.clone() },
+        };
+        let result = dispatch(&cli).await;
+        assert!(result.is_err());
     }
 }
