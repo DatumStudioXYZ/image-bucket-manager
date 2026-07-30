@@ -23,6 +23,8 @@ pub enum Error {
     YamlError(String),
     /// An error occurred during image processing.
     ImageError(String),
+    /// A configuration error occurred.
+    ConfigError(String),
     /// A generic error.
     Other(String),
 }
@@ -35,6 +37,7 @@ impl fmt::Display for Error {
             Error::SerializationError(e) => write!(f, "Serialization error: {e}"),
             Error::YamlError(e) => write!(f, "YAML error: {e}"),
             Error::ImageError(e) => write!(f, "Image error: {e}"),
+            Error::ConfigError(e) => write!(f, "Config error: {e}"),
             Error::Other(e) => write!(f, "Other error: {e}"),
         }
     }
@@ -75,6 +78,12 @@ impl From<aws_sdk_s3::Error> for Error {
 impl<T: StdError + Send + Sync + 'static> From<SdkError<T, Response>> for Error {
     fn from(e: SdkError<T, Response>) -> Self {
         Error::S3Error(Box::new(e))
+    }
+}
+
+impl From<toml::de::Error> for Error {
+    fn from(e: toml::de::Error) -> Self {
+        Error::ConfigError(e.to_string())
     }
 }
 

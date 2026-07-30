@@ -1,0 +1,125 @@
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Deserialize)]
+pub struct FileConfig {
+    pub bucket: Option<String>,
+    pub region: Option<String>,
+    pub endpoint: Option<String>,
+    pub sizes: Option<Vec<SizeEntry>>,
+    pub ai: Option<AiConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SizeEntry {
+    pub label: String,
+    pub width: u32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AiConfig {
+    pub provider: Option<String>,
+    pub api_key: Option<String>,
+    pub remove_sensitive: Option<bool>,
+    pub keywords: Option<Vec<String>>,
+    pub describe: Option<bool>,
+}
+
+pub fn find_in_dir(dir: &Path) -> Option<PathBuf> {
+    let candidate = dir.join(".im.toml");
+    if candidate.is_file() {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
+pub fn parse_file(path: &Path) -> crate::errors::Result<FileConfig> {
+    let contents = std::fs::read_to_string(path)?;
+    let config: FileConfig = toml::from_str(&contents)?;
+    Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_file_config() {
+        let toml_str = r#"
+            bucket = "my-bucket"
+            region = "us-west-2"
+            endpoint = "https://custom.com"
+
+            [[sizes]]
+            label = "large"
+            width = 1024
+
+            [[sizes]]
+            label = "medium"
+            width = 512
+        "#;
+        let config: FileConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(config.bucket.unwrap(), "my-bucket");
+        assert_eq!(config.region.unwrap(), "us-west-2");
+        assert_eq!(config.endpoint.unwrap(), "https://custom.com");
+        let sizes = config.sizes.unwrap();
+        assert_eq!(sizes.len(), 2);
+        assert_eq!(sizes[0].label, "large");
+        assert_eq!(sizes[0].width, 1024);
+        assert_eq!(sizes[1].label, "medium");
+        assert_eq!(sizes[1].width, 512);
+    }
+
+    #[test]
+    fn test_parse_ai_config() {
+        let toml_str = r#"
+            [ai]
+            provider = "gemini"
+            api_key = "test-key"
+            remove_sensitive = true
+            keywords = ["Smith", "Jane"]
+            describe = true
+        "#;
+        let config: FileConfig = toml::from_str(toml_str).unwrap();
+        let ai = config.ai.unwrap();
+        assert_eq!(ai.provider.unwrap(), "gemini");
+        assert_eq!(ai.api_key.unwrap(), "test-key");
+        assert_eq!(ai.remove_sensitive.unwrap(), true);
+        assert_eq!(ai.keywords.unwrap(), vec!["Smith", "Jane"]);
+        assert_eq!(ai.describe.unwrap(), true);
+    }
+
+    #[test]
+    fn test_find_in_dir_none() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(find_in_dir(dir.path()).is_none());
+    }
+
+    #[test]
+    fn test_find_in_dir_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".im.toml");
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(find_in_dir(dir.path()), Some(path));
+    }
+
+    #[test]
+    fn test_parse_file_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".im.toml");
+        let toml_str = r#"
+            bucket = "test-bucket"
+            region = "eu-central-1"
+
+            [[sizes]]
+            label = "small"
+            width = 320
+        "#;
+        std::fs::write(&path, toml_str).unwrap();
+        let config = parse_file(&path).unwrap();
+        assert_eq!(config.bucket.unwrap(), "test-bucket");
+        assert_eq!(config.region.unwrap(), "eu-central-1");
+        assert!(config.endpoint.is_none());
+    }
+}

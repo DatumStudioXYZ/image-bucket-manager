@@ -1,4 +1,7 @@
 use std::marker::PhantomData;
+use std::path::PathBuf;
+
+use crate::config_file::FileConfig;
 
 /// Configuration for connecting to an S3-compatible bucket.
 /// All fields are required and stored privately.
@@ -193,10 +196,148 @@ pub enum OverridePolicy {
     None,
 }
 
-/// A record in the `picture.yml` file.
+/// CLI overrides that take highest priority when merging config sources.
+#[derive(Debug, Default)]
+pub struct CliOverrides {
+    pub bucket: Option<String>,
+    pub access_key: Option<String>,
+    pub secret_key: Option<String>,
+    pub region: Option<String>,
+    pub endpoint: Option<String>,
+    pub working_dir: Option<PathBuf>,
+}
+
+/// Environment variables that serve as the base config source.
+#[derive(Debug, Default)]
+pub struct EnvVars {
+    pub bucket: Option<String>,
+    pub access_key: Option<String>,
+    pub secret_key: Option<String>,
+    pub region: Option<String>,
+    pub endpoint: Option<String>,
+}
+
+impl EnvVars {
+    /// Populate env vars from the process environment.
+    pub fn from_env() -> Self {
+        Self {
+            bucket: std::env::var("IMAGE_BUCKET").ok(),
+            access_key: std::env::var("AWS_ACCESS_KEY_ID").ok(),
+            secret_key: std::env::var("AWS_SECRET_ACCESS_KEY").ok(),
+            region: std::env::var("AWS_REGION").ok(),
+            endpoint: std::env::var("S3_ENDPOINT").ok(),
+        }
+    }
+}
+
+/// AI provider selection.
+#[derive(Debug, Clone)]
+pub enum AiProvider {
+    OpenAI,
+    Gemini,
+}
+
+/// Resolved AI settings after merging config sources.
+#[derive(Debug, Clone)]
+pub struct AiSettings {
+    pub provider: AiProvider,
+    pub api_key: String,
+    pub remove_sensitive: bool,
+    pub keywords: Vec<String>,
+    pub describe: bool,
+}
+
+/// Fully resolved configuration that merges CLI, file, and env sources.
+#[derive(Debug, Clone)]
+pub struct ResolvedConfig {
+    pub bucket: String,
+    pub access_key: String,
+    pub secret_key: String,
+    pub region: String,
+    pub endpoint: String,
+    pub working_dir: PathBuf,
+    pub sizes: Vec<(String, u32)>,
+    pub ai: Option<AiSettings>,
+}
+
+impl ResolvedConfig {
+    /// Convert to a `BucketConfig` for creating an S3 client.
+    pub fn to_bucket_config(&self) -> BucketConfig {
+        BucketConfig::builder()
+            .bucket(&self.bucket)
+            .access_key(&self.access_key)
+            .secret_key(&self.secret_key)
+            .region(&self.region)
+            .endpoint_url(&self.endpoint)
+            .build()
+    }
+}
+
+/// Merge CLI overrides, file config, and env vars into a single `ResolvedConfig`.
+/// Priority: CLI > file > env > defaults
+pub fn resolve_config(
+    cli: CliOverrides,
+    file: Option<FileConfig>,
+    env: &EnvVars,
+) -> ResolvedConfig {
+    ResolvedConfig {
+        bucket: cli
+            .bucket
+            .clone()
+            .or_else(|| file.as_ref().and_then(|f| f.bucket.clone()))
+            .or_else(|| env.bucket.clone())
+            .unwrap_or_default(),
+        access_key: cli
+            .access_key
+            .clone()
+            .or_else(|| env.access_key.clone())
+            .unwrap_or_default(),
+        secret_key: cli
+            .secret_key
+            .clone()
+            .or_else(|| env.secret_key.clone())
+            .unwrap_or_default(),
+        region: cli
+            .region
+            .clone()
+            .or_else(|| file.as_ref().and_then(|f| f.region.clone()))
+            .or_else(|| env.region.clone())
+            .unwrap_or_else(|| "us-east-1".to_string()),
+        endpoint: cli
+            .endpoint
+            .clone()
+            .or_else(|| file.as_ref().and_then(|f| f.endpoint.clone()))
+            .or_else(|| env.endpoint.clone())
+            .unwrap_or_else(|| "aws".to_string()),
+        working_dir: cli
+            .working_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(".images")),
+        sizes: file
+            .as_ref()
+            .and_then(|f| f.sizes.as_ref())
+            .map(|entries| entries.iter().map(|e| (e.label.clone(), e.width)).collect())
+            .unwrap_or_else(|| vec![("large".to_string(), 1024), ("medium".to_string(), 512)]),
+        ai: file.as_ref().and_then(|f| f.ai.as_ref()).map(|ai| {
+            let provider = match ai.provider.as_deref() {
+                Some("gemini") => AiProvider::Gemini,
+                _ => AiProvider::OpenAI,
+            };
+            AiSettings {
+                provider,
+                api_key: ai.api_key.clone().unwrap_or_default(),
+                remove_sensitive: ai.remove_sensitive.unwrap_or(false),
+                keywords: ai.keywords.clone().unwrap_or_default(),
+                describe: ai.describe.unwrap_or(false),
+            }
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config_file::{AiConfig, SizeEntry};
 
     #[test]
     fn test_default_sizes_builder() {
@@ -243,5 +384,134 @@ mod tests {
             config.endpoint_url(),
             Some(&"https://custom-endpoint.com".to_string())
         );
+    }
+
+    #[test]
+    fn test_cli_overrides_env() {
+        let cli = CliOverrides {
+            bucket: Some("cli-bucket".into()),
+            access_key: Some("cli-key".into()),
+            secret_key: None,
+            region: None,
+            endpoint: None,
+            working_dir: None,
+        };
+        let env = EnvVars {
+            bucket: Some("env-bucket".into()),
+            access_key: Some("env-key".into()),
+            secret_key: Some("env-secret".into()),
+            region: Some("env-region".into()),
+            endpoint: None,
+        };
+        let resolved = resolve_config(cli, None, &env);
+        assert_eq!(resolved.bucket, "cli-bucket");
+        assert_eq!(resolved.access_key, "cli-key");
+        assert_eq!(resolved.secret_key, "env-secret");
+        assert_eq!(resolved.region, "env-region");
+        assert_eq!(resolved.endpoint, "aws");
+    }
+
+    #[test]
+    fn test_file_overrides_env() {
+        let cli = CliOverrides::default();
+        let file = Some(FileConfig {
+            bucket: Some("file-bucket".into()),
+            region: Some("file-region".into()),
+            endpoint: None,
+            sizes: None,
+            ai: None,
+        });
+        let env = EnvVars {
+            bucket: Some("env-bucket".into()),
+            access_key: Some("env-key".into()),
+            secret_key: Some("env-secret".into()),
+            region: Some("env-region".into()),
+            endpoint: None,
+        };
+        let resolved = resolve_config(cli, file, &env);
+        assert_eq!(resolved.bucket, "file-bucket");
+        assert_eq!(resolved.access_key, "env-key");
+        assert_eq!(resolved.region, "file-region");
+    }
+
+    #[test]
+    fn test_defaults_when_nothing_set() {
+        let cli = CliOverrides::default();
+        let env = EnvVars::default();
+        let resolved = resolve_config(cli, None, &env);
+        assert_eq!(resolved.bucket, "");
+        assert_eq!(resolved.access_key, "");
+        assert_eq!(resolved.secret_key, "");
+        assert_eq!(resolved.region, "us-east-1");
+        assert_eq!(resolved.endpoint, "aws");
+        assert_eq!(resolved.working_dir, PathBuf::from(".images"));
+        assert_eq!(
+            resolved.sizes,
+            vec![("large".to_string(), 1024), ("medium".to_string(), 512)]
+        );
+        assert!(resolved.ai.is_none());
+    }
+
+    #[test]
+    fn test_to_bucket_config() {
+        let resolved = ResolvedConfig {
+            bucket: "test-bucket".into(),
+            access_key: "test-key".into(),
+            secret_key: "test-secret".into(),
+            region: "eu-west-1".into(),
+            endpoint: "https://custom.com".into(),
+            working_dir: PathBuf::from(".images"),
+            sizes: vec![],
+            ai: None,
+        };
+        let bucket_config = resolved.to_bucket_config();
+        assert_eq!(bucket_config.bucket(), "test-bucket");
+        assert_eq!(bucket_config.region(), "eu-west-1");
+        assert_eq!(bucket_config.access_key(), "test-key");
+        assert_eq!(bucket_config.secret_key(), "test-secret");
+        assert_eq!(
+            bucket_config.endpoint_url(),
+            Some(&"https://custom.com".to_string())
+        );
+    }
+
+    #[test]
+    fn test_resolve_config_with_ai() {
+        let file = Some(FileConfig {
+            bucket: None,
+            region: None,
+            endpoint: None,
+            sizes: None,
+            ai: Some(AiConfig {
+                provider: Some("gemini".into()),
+                api_key: Some("ai-key".into()),
+                remove_sensitive: Some(true),
+                keywords: Some(vec!["secret".into()]),
+                describe: Some(true),
+            }),
+        });
+        let resolved = resolve_config(CliOverrides::default(), file, &EnvVars::default());
+        let ai = resolved.ai.unwrap();
+        assert!(matches!(ai.provider, AiProvider::Gemini));
+        assert_eq!(ai.api_key, "ai-key");
+        assert!(ai.remove_sensitive);
+        assert_eq!(ai.keywords, vec!["secret"]);
+        assert!(ai.describe);
+    }
+
+    #[test]
+    fn test_resolve_config_sizes_from_file() {
+        let file = Some(FileConfig {
+            bucket: None,
+            region: None,
+            endpoint: None,
+            sizes: Some(vec![SizeEntry {
+                label: "thumb".into(),
+                width: 150,
+            }]),
+            ai: None,
+        });
+        let resolved = resolve_config(CliOverrides::default(), file, &EnvVars::default());
+        assert_eq!(resolved.sizes, vec![("thumb".to_string(), 150)]);
     }
 }

@@ -11,6 +11,7 @@
 
 mod bucket_client;
 mod config;
+mod config_file;
 mod errors;
 mod hash_utils;
 mod image;
@@ -19,7 +20,11 @@ mod metadata;
 mod uploader;
 
 pub use bucket_client::{create_aws_s3_client, AwsS3Client, BucketClient};
-pub use config::{BucketConfig, DefaultSizesBuilder, OverridePolicy};
+pub use config::{
+    AiProvider, AiSettings, BucketConfig, CliOverrides, DefaultSizesBuilder, EnvVars,
+    OverridePolicy, ResolvedConfig, resolve_config,
+};
+pub use config_file::{find_in_dir, parse_file, AiConfig, FileConfig, SizeEntry};
 pub use errors::{Error, Result};
 pub use image::{ImageDetail, UploadPayload};
 pub use std::path::{Path, PathBuf};
