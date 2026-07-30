@@ -16,6 +16,8 @@ pub trait BucketClient {
     fn get_object(&self, key: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
     /// Deletes the object for the specified key.
     fn delete_object(&self, key: &str) -> impl Future<Output = Result<()>> + Send;
+    /// Lists objects with the given prefix.
+    fn list_objects(&self, prefix: &str) -> impl Future<Output = Result<Vec<String>>> + Send;
     /// Returns the bucket name.
     fn bucket(&self) -> &str;
 }
@@ -148,6 +150,30 @@ impl BucketClient for AwsS3Client {
         Ok(())
     }
 
+    /// Lists objects in the bucket with the given prefix.
+    ///
+    /// # Arguments
+    ///
+    /// * `prefix` - The key prefix to filter objects by
+    ///
+    /// # Returns
+    ///
+    /// A list of object keys matching the prefix
+    async fn list_objects(&self, prefix: &str) -> Result<Vec<String>> {
+        let result = self
+            .client
+            .list_objects_v2()
+            .bucket(&self.bucket)
+            .prefix(prefix)
+            .send()
+            .await?;
+        Ok(result
+            .contents()
+            .iter()
+            .filter_map(|obj| obj.key().map(|k| k.to_string()))
+            .collect())
+    }
+
     /// Returns the name of the S3 bucket being used.
     ///
     /// # Returns
@@ -167,7 +193,7 @@ impl BucketClient for AwsS3Client {
 /// # Returns
 ///
 /// Result<AwsS3Client> containing the configured client or an S3UploaderError on failure
-pub(crate) async fn create_aws_s3_client(s3_config: &BucketConfig) -> Result<AwsS3Client> {
+pub async fn create_aws_s3_client(s3_config: &BucketConfig) -> Result<AwsS3Client> {
     let mut config_loader = aws_config::defaults(aws_config::BehaviorVersion::latest());
     if !s3_config.region().is_empty() {
         config_loader = config_loader.region(Region::new(s3_config.region().to_string()));

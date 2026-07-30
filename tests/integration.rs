@@ -37,6 +37,17 @@ impl BucketClient for MockBucketClient {
         Ok(())
     }
 
+    async fn list_objects(&self, prefix: &str) -> image_uploader::Result<Vec<String>> {
+        let objects = self.objects.lock().unwrap();
+        let mut keys: Vec<String> = objects
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect();
+        keys.sort();
+        Ok(keys)
+    }
+
     fn bucket(&self) -> &str {
         &self.bucket
     }

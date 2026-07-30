@@ -18,12 +18,13 @@ mod image_processor;
 mod metadata;
 mod uploader;
 
-pub use bucket_client::BucketClient;
+pub use bucket_client::{create_aws_s3_client, AwsS3Client, BucketClient};
 pub use config::{BucketConfig, DefaultSizesBuilder, OverridePolicy};
 pub use errors::{Error, Result};
 pub use image::{ImageDetail, UploadPayload};
 pub use std::path::{Path, PathBuf};
-pub use uploader::upload_image_variants;
+pub use metadata::remove_from_picture_yaml;
+pub use uploader::{delete_image, upload_image_variants};
 
 pub async fn process_directory(path: impl AsRef<Path>, config: &BucketConfig) -> Result<()> {
     let entries = std::fs::read_dir(path)?;

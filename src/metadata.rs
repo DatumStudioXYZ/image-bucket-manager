@@ -49,3 +49,18 @@ where
     let yaml_payload = yaml_str.into_bytes();
     s3_client.upload(picture_key, yaml_payload).await
 }
+
+/// Remove a record from picture.yml by base_name
+pub async fn remove_from_picture_yaml(s3_client: &impl BucketClient, base_name: &str) -> Result<()> {
+    let picture_key = "picture.yml";
+    let mut records: Vec<PictureRecord> =
+        if let Some(bytes) = s3_client.get_object(picture_key).await? {
+            serde_yaml::from_slice(&bytes)?
+        } else {
+            return Ok(());
+        };
+    records.retain(|r| r.base_name != base_name);
+    let yaml_str = serde_yaml::to_string(&records)?;
+    let yaml_payload = yaml_str.into_bytes();
+    s3_client.upload(picture_key, yaml_payload).await
+}

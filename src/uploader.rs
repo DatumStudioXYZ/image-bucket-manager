@@ -116,6 +116,24 @@ async fn check_override_policy<T: BucketClient>(
     }
 }
 
+/// Delete an image and all its variants from the bucket.
+pub async fn delete_image(s3_client: &impl BucketClient, base_name: &str) -> Result<()> {
+    let json_key = format!("{base_name}.json");
+    let metadata = s3_client
+        .get_object(&json_key)
+        .await?
+        .ok_or_else(|| Error::Other(format!("No metadata found for '{base_name}'")))?;
+    let payload: UploadPayload = serde_json::from_slice(&metadata)?;
+
+    for img in &payload.images {
+        s3_client.delete_object(&img.key).await?;
+    }
+    s3_client.delete_object(&json_key).await?;
+    metadata::remove_from_picture_yaml(s3_client, base_name).await?;
+
+    Ok(())
+}
+
 /// Process images to different formats and sizes, upload them, and return image details
 async fn process_and_upload_images<T: BucketClient>(
     s3_client: &T,
