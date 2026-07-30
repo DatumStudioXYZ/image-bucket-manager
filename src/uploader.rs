@@ -1,0 +1,161 @@
+use crate::bucket_client::BucketClient;
+use crate::config::OverridePolicy;
+use crate::errors::{Error, Result};
+use crate::hash_utils;
+use crate::image_processor;
+use crate::metadata;
+use image::DynamicImage;
+use std::path::Path;
+
+trait Uploader {
+    async fn upload(&self, client: &impl BucketClient) -> Result<()>;
+}
+
+/// Asynchronously uploads image variants to S3, uploads a JSON payload,
+/// and updates the `picture.yml` metadata file.
+///
+/// # Arguments
+///
+/// * `image_bytes` - The raw bytes of the image.
+/// * `file_path` - A path (or virtual path) used to extract the base name.
+/// * `s3_client` - An object implementing the internal `S3Client` trait (with embedded bucket).
+/// * `default_sizes` - A slice of `(label, target_width)` tuples for additional image sizes.
+/// * `override_policy` - Optional override policy; defaults to `OverridePolicy::None`.
+///
+/// # Returns
+///
+/// A `Result` containing an `UploadPayload` with the image hash and details for each uploaded variant.
+pub async fn upload_image_variants(
+    file_path: impl AsRef<Path>,
+    s3_client: &impl BucketClient,
+    default_sizes: &[(&str, u32)],
+    override_policy: Option<OverridePolicy>,
+) -> Result<UploadPayload> {
+    let override_policy = override_policy.unwrap_or_default();
+    let file_path = file_path.as_ref();
+
+    let image_bytes = std::fs::read(file_path)?;
+
+    // Compute the image hash.
+    let original_hash = hash_utils::compute_hash(&image_bytes);
+
+    // Decode the image.
+    let original_image = image::load_from_memory(&image_bytes)?;
+    let original_width = original_image.width();
+    let original_height = original_image.height();
+
+    // Extract base name.
+    let base_name = file_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("image");
+
+    // Build target sizes (always include the original).
+    let mut sizes: Vec<(&str, u32, u32)> = Vec::new();
+    sizes.push(("original", original_width, original_height));
+    for (label, target_width) in default_sizes.iter() {
+        if original_width > *target_width {
+            let target_height = ((original_height as f32)
+                * (*target_width as f32 / original_width as f32))
+                .round() as u32;
+            sizes.push((label, *target_width, target_height));
+        }
+    }
+
+    // Handle override policy
+    check_override_policy(s3_client, base_name, &sizes, override_policy).await?;
+
+    // Process images and upload
+    let all_images =
+        process_and_upload_images(s3_client, &original_image, base_name, &sizes).await?;
+
+    // Create payload with image details
+    let payload = UploadPayload {
+        original_hash: original_hash.clone(),
+        images: all_images,
+    };
+
+    // Upload JSON metadata
+    metadata::upload_json_metadata(s3_client, base_name, &payload).await?;
+
+    // Update YAML metadata
+    metadata::update_picture_yaml(s3_client, base_name, original_hash).await?;
+
+    Ok(payload)
+}
+
+/// Check if files already exist based on the override policy
+async fn check_override_policy<T: BucketClient>(
+    s3_client: &T,
+    base_name: &str,
+    sizes: &[(&str, u32, u32)],
+    policy: OverridePolicy,
+) -> Result<()> {
+    match policy {
+        OverridePolicy::Existing => {
+            let mut keys_to_delete = Vec::new();
+            for (size_name, _, _) in sizes {
+                keys_to_delete.push(format!("{base_name}-{size_name}.avif"));
+                keys_to_delete.push(format!("{base_name}-{size_name}.webp"));
+            }
+            keys_to_delete.push(format!("{base_name}.json"));
+
+            for key in keys_to_delete {
+                let _ = s3_client.delete_object(&key).await;
+            }
+            Ok(())
+        }
+        OverridePolicy::None => {
+            let json_key = format!("{}.json", base_name);
+            if s3_client.object_exists(&json_key).await? {
+                return Err(Error::Other(format!(
+                    "File {} already exists in bucket {} and override is disabled",
+                    json_key,
+                    s3_client.bucket()
+                )));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Process images to different formats and sizes, upload them, and return image details
+async fn process_and_upload_images<T: BucketClient>(
+    s3_client: &T,
+    original_image: &DynamicImage,
+    base_name: &str,
+    sizes: &[(&str, u32, u32)],
+) -> Result<Vec<ImageDetail>> {
+    let mut all_images = Vec::new();
+
+    for &(size_name, width, height) in sizes {
+        // Resize image if needed
+        let resized = image_processor::resize_image(original_image, width, height);
+
+        // Convert to different formats
+        let avif_data = image_processor::to_avif(&resized)?;
+        let webp_data = image_processor::to_webp(&resized)?;
+
+        // Create keys for the different formats
+        let avif_key = format!("{base_name}-{size_name}.avif");
+        let webp_key = format!("{base_name}-{size_name}.webp");
+
+        // Upload AVIF format
+        s3_client.upload(&avif_key, avif_data).await?;
+        all_images.push(ImageDetail {
+            key: avif_key,
+            size: size_name.to_string(),
+            format: "avif".to_string(),
+        });
+
+        // Upload WebP format
+        s3_client.upload(&webp_key, webp_data).await?;
+        all_images.push(ImageDetail {
+            key: webp_key,
+            size: size_name.to_string(),
+            format: "webp".to_string(),
+        });
+    }
+
+    Ok(all_images)
+}
