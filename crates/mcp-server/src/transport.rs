@@ -1,4 +1,5 @@
 use std::convert::Infallible;
+use std::error::Error;
 use std::sync::Arc;
 
 use axum::{
@@ -16,7 +17,7 @@ use crate::protocol::{self, JsonRpcRequest, JsonRpcResponse, ServerState};
 
 // ── Stdio transport ───────────────────────────────────────────────
 
-pub async fn run_stdio_transport(state: ServerState) {
+pub async fn run_stdio_transport(state: ServerState) -> Result<(), Box<dyn Error + Send + Sync>> {
     let stdin = tokio::io::BufReader::new(tokio::io::stdin());
     use tokio::io::AsyncBufReadExt;
     let mut lines = stdin.lines();
@@ -29,15 +30,14 @@ pub async fn run_stdio_transport(state: ServerState) {
             Ok(r) => r,
             Err(e) => {
                 let err = JsonRpcResponse::invalid_request(None, &format!("Parse error: {e}"));
-                let out = serde_json::to_string(&err).unwrap();
-                println!("{out}");
+                println!("{}", serialize_response(&err));
                 continue;
             }
         };
         let resp = protocol::handle_request(&state, req);
-        let out = serde_json::to_string(&resp).unwrap();
-        println!("{out}");
+        println!("{}", serialize_response(&resp));
     }
+    Ok(())
 }
 
 // ── HTTP+SSE transport ────────────────────────────────────────────
@@ -47,7 +47,7 @@ struct MessageQuery {
     session_id: Option<String>,
 }
 
-pub async fn run_http_transport(state: ServerState, port: u16) {
+pub async fn run_http_transport(state: ServerState, port: u16) -> Result<(), Box<dyn Error + Send + Sync>> {
     let (tx, _) = broadcast::channel::<String>(128);
     let tx = Arc::new(tx);
 
@@ -59,8 +59,13 @@ pub async fn run_http_transport(state: ServerState, port: u16) {
 
     let addr = format!("0.0.0.0:{port}");
     eprintln!("MCP HTTP server listening on {addr}");
-    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
-    axum::serve(listener, app).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .map_err(|e| Box::<dyn Error + Send + Sync>::from(std::io::Error::other(format!("Failed to bind {addr}: {e}"))))?;
+    axum::serve(listener, app)
+        .await
+        .map_err(|e| Box::<dyn Error + Send + Sync>::from(std::io::Error::other(format!("HTTP server error: {e}"))))?;
+    Ok(())
 }
 
 async fn sse_handler(
@@ -100,12 +105,12 @@ async fn message_handler(
         Ok(r) => r,
         Err(_) => {
             let err = JsonRpcResponse::invalid_request(None, "Invalid JSON-RPC");
-            return serde_json::to_string(&err).unwrap();
+            return serialize_response(&err);
         }
     };
 
     let resp = protocol::handle_request(state, req);
-    let out = serde_json::to_string(&resp).unwrap();
+    let out = serialize_response(&resp);
 
     // If there's a session_id, send the response via SSE
     if let Some(_sid) = &query.session_id {
@@ -113,6 +118,13 @@ async fn message_handler(
     }
 
     out
+}
+
+const SERIALIZE_ERROR_FALLBACK: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Failed to serialize response"}}"#;
+
+fn serialize_response(resp: &JsonRpcResponse) -> String {
+    serde_json::to_string(resp)
+        .unwrap_or_else(|_| SERIALIZE_ERROR_FALLBACK.to_string())
 }
 
 fn uuid_v4_simple() -> String {

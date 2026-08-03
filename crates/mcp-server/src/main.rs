@@ -1,7 +1,7 @@
 mod protocol;
 mod transport;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use image_uploader::{
@@ -43,30 +43,39 @@ async fn main() {
 
     let state = ServerState::new(client);
 
-    match cli.transport.as_str() {
+    let result = match cli.transport.as_str() {
         "stdio" => run_stdio_transport(state).await,
         "http" => run_http_transport(state, cli.port).await,
         "both" => {
             let state2 = state.clone();
             let http = tokio::spawn(run_http_transport(state2, cli.port));
-            run_stdio_transport(state).await;
+            let stdio_result = run_stdio_transport(state).await;
             let _ = http.await;
+            stdio_result
         }
         other => {
             eprintln!("Unknown transport: {other}. Use stdio, http, or both.");
             std::process::exit(1);
         }
+    };
+    if let Err(err) = result {
+        report_transport_error("transport error", err);
     }
 }
 
-fn resolve_config_from_dir(dir: &PathBuf) -> image_uploader::ResolvedConfig {
+fn report_transport_error(context: &str, err: Box<dyn std::error::Error + Send + Sync>) {
+    eprintln!("{context}: {err}");
+    std::process::exit(1);
+}
+
+fn resolve_config_from_dir(dir: &Path) -> image_uploader::ResolvedConfig {
     let cli_overrides = CliOverrides {
         bucket: None,
         access_key: None,
         secret_key: None,
         region: None,
         endpoint: None,
-        working_dir: Some(dir.clone()),
+        working_dir: Some(dir.to_path_buf()),
     };
     let env = EnvVars::from_env();
     let file_path = find_in_dir(dir);

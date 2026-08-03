@@ -22,8 +22,6 @@ impl ServerState {
 
 #[derive(Deserialize)]
 pub struct JsonRpcRequest {
-    #[serde(default)]
-    pub jsonrpc: String,
     pub id: Option<Value>,
     pub method: String,
     #[serde(default)]
@@ -185,7 +183,10 @@ fn handle_initialize(id: Option<Value>) -> JsonRpcResponse {
             version: "0.0.0-alpha1".into(),
         },
     };
-    JsonRpcResponse::success(id, serde_json::to_value(result).unwrap())
+    match serde_json::to_value(result) {
+        Ok(value) => JsonRpcResponse::success(id, value),
+        Err(_) => JsonRpcResponse::internal_error(id, "Failed to serialize initialize result"),
+    }
 }
 
 fn list_resources(id: Option<Value>) -> JsonRpcResponse {
@@ -370,9 +371,10 @@ fn handle_tool_call(
     });
 
     match result {
-        Ok(tool_result) => {
-            JsonRpcResponse::success(id, serde_json::to_value(tool_result).unwrap())
-        }
+        Ok(tool_result) => match serde_json::to_value(tool_result) {
+            Ok(value) => JsonRpcResponse::success(id, value),
+            Err(_) => JsonRpcResponse::internal_error(id, "Failed to serialize tool result"),
+        },
         Err(e) => JsonRpcResponse::internal_error(id, &e),
     }
 }

@@ -232,7 +232,7 @@ mod tests {
             .secret_key("secret")
             .endpoint_url("aws")
             .build();
-        let client = create_aws_s3_client(&config).await.unwrap();
+        let client = create_aws_s3_client(&config).await.expect("failed to create S3 client");
         assert_eq!(client.bucket, "test-bucket");
     }
 

@@ -146,10 +146,10 @@ mod tests {
 
     #[test]
     fn test_ensure_dirs_creates_dirs() {
-        let dir = tempdir().unwrap();
+        let dir = tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
         let folder = ImageFolder::new(root.clone());
-        folder.ensure_dirs().unwrap();
+        folder.ensure_dirs().expect("failed to ensure dirs");
         assert!(root.exists());
         assert!(root.join(PROCESSED_DIR).exists());
         assert!(root.join(FAILED_DIR).exists());
@@ -157,19 +157,19 @@ mod tests {
 
     #[test]
     fn test_ensure_dirs_idempotent() {
-        let dir = tempdir().unwrap();
+        let dir = tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
         let folder = ImageFolder::new(root.clone());
-        folder.ensure_dirs().unwrap();
-        folder.ensure_dirs().unwrap();
+        folder.ensure_dirs().expect("failed to ensure dirs");
+        folder.ensure_dirs().expect("failed to ensure dirs");
         assert!(root.exists());
     }
 
     #[test]
     fn test_ensure_dirs_errors_on_file() {
-        let dir = tempdir().unwrap();
+        let dir = tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
-        std::fs::write(&root, "not a dir").unwrap();
+        std::fs::write(&root, "not a dir").expect("failed to write test file");
         let folder = ImageFolder::new(root);
         let result = folder.ensure_dirs();
         assert!(result.is_err());
@@ -177,20 +177,20 @@ mod tests {
 
     #[test]
     fn test_scan_returns_only_image_files() {
-        let dir = tempdir().unwrap();
+        let dir = tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
         let folder = ImageFolder::new(root.clone());
-        folder.ensure_dirs().unwrap();
+        folder.ensure_dirs().expect("failed to ensure dirs");
 
         // Create image files
-        std::fs::write(root.join("photo1.jpg"), "data").unwrap();
-        std::fs::write(root.join("photo2.png"), "data").unwrap();
+        std::fs::write(root.join("photo1.jpg"), "data").expect("failed to write test file");
+        std::fs::write(root.join("photo2.png"), "data").expect("failed to write test file");
         // Create non-image file
-        std::fs::write(root.join("readme.txt"), "data").unwrap();
+        std::fs::write(root.join("readme.txt"), "data").expect("failed to write test file");
         // Create hidden file
-        std::fs::write(root.join(".hidden.jpg"), "data").unwrap();
+        std::fs::write(root.join(".hidden.jpg"), "data").expect("failed to write test file");
 
-        let files = folder.scan().unwrap();
+        let files = folder.scan().expect("failed to scan folder");
         assert_eq!(files.len(), 2);
         assert!(files.contains(&root.join("photo1.jpg")));
         assert!(files.contains(&root.join("photo2.png")));
@@ -198,50 +198,50 @@ mod tests {
 
     #[test]
     fn test_scan_excludes_processed_and_failed() {
-        let dir = tempdir().unwrap();
+        let dir = tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
         let folder = ImageFolder::new(root.clone());
-        folder.ensure_dirs().unwrap();
+        folder.ensure_dirs().expect("failed to ensure dirs");
 
         // Place files in processed/ and failed/ subdirs
-        std::fs::write(root.join(PROCESSED_DIR).join("done.jpg"), "data").unwrap();
-        std::fs::write(root.join(FAILED_DIR).join("bad.jpg"), "data").unwrap();
+        std::fs::write(root.join(PROCESSED_DIR).join("done.jpg"), "data").expect("failed to write test file");
+        std::fs::write(root.join(FAILED_DIR).join("bad.jpg"), "data").expect("failed to write test file");
 
         // Place a file in root
-        std::fs::write(root.join("root.jpg"), "data").unwrap();
+        std::fs::write(root.join("root.jpg"), "data").expect("failed to write test file");
 
-        let files = folder.scan().unwrap();
+        let files = folder.scan().expect("failed to scan folder");
         assert_eq!(files.len(), 1);
         assert!(files.contains(&root.join("root.jpg")));
     }
 
     #[test]
     fn test_scan_empty_folder() {
-        let dir = tempdir().unwrap();
+        let dir = tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
         let folder = ImageFolder::new(root.clone());
-        folder.ensure_dirs().unwrap();
+        folder.ensure_dirs().expect("failed to ensure dirs");
 
-        let files = folder.scan().unwrap();
+        let files = folder.scan().expect("failed to scan folder");
         assert!(files.is_empty());
     }
 
     #[test]
     fn test_move_to_processed() {
-        let dir = tempdir().unwrap();
+        let dir = tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
         let folder = ImageFolder::new(root.clone());
-        folder.ensure_dirs().unwrap();
+        folder.ensure_dirs().expect("failed to ensure dirs");
 
         let src = root.join("test.jpg");
-        std::fs::write(&src, "data").unwrap();
+        std::fs::write(&src, "data").expect("failed to write test file");
 
-        let dest = folder.move_to_processed(&src).unwrap();
+        let dest = folder.move_to_processed(&src).expect("failed to move file to processed");
         assert!(!src.exists());
         assert!(dest.exists());
-        assert!(dest.parent().unwrap().ends_with(PROCESSED_DIR));
+        assert!(dest.parent().expect("dest should have a parent").ends_with(PROCESSED_DIR));
         // Verify timestamp suffix was appended
-        let file_name = dest.file_name().unwrap().to_string_lossy();
+        let file_name = dest.file_name().expect("file name should exist").to_string_lossy();
         assert!(file_name.starts_with("test_"));
         assert!(file_name.ends_with(".jpg"));
         assert!(file_name.len() > "test_.jpg".len());
@@ -249,23 +249,23 @@ mod tests {
 
     #[test]
     fn test_move_to_failed() {
-        let dir = tempdir().unwrap();
+        let dir = tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
         let folder = ImageFolder::new(root.clone());
-        folder.ensure_dirs().unwrap();
+        folder.ensure_dirs().expect("failed to ensure dirs");
 
         let src = root.join("test.jpg");
-        std::fs::write(&src, "data").unwrap();
+        std::fs::write(&src, "data").expect("failed to write test file");
 
-        let dest = folder.move_to_failed(&src, "some error").unwrap();
+        let dest = folder.move_to_failed(&src, "some error").expect("failed to move file to failed");
         assert!(!src.exists());
         assert!(dest.exists());
-        assert!(dest.parent().unwrap().ends_with(FAILED_DIR));
+        assert!(dest.parent().expect("dest should have a parent").ends_with(FAILED_DIR));
 
         // Verify error sidecar file
         let error_path = dest.with_extension("error");
         assert!(error_path.exists());
-        let error_content = std::fs::read_to_string(error_path).unwrap();
+        let error_content = std::fs::read_to_string(error_path).expect("failed to read error sidecar");
         assert_eq!(error_content, "some error");
     }
 
@@ -291,14 +291,14 @@ mod tests {
 
     #[test]
     fn test_scan_with_details() {
-        let dir = tempdir().unwrap();
+        let dir = tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
         let folder = ImageFolder::new(root.clone());
-        folder.ensure_dirs().unwrap();
+        folder.ensure_dirs().expect("failed to ensure dirs");
 
-        std::fs::write(root.join("test.jpg"), "hello world").unwrap();
+        std::fs::write(root.join("test.jpg"), "hello world").expect("failed to write test file");
 
-        let entries = folder.scan_with_details().unwrap();
+        let entries = folder.scan_with_details().expect("failed to scan folder with details");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, root.join("test.jpg"));
         assert_eq!(entries[0].size, 11);

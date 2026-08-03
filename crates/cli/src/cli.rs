@@ -583,25 +583,25 @@ mod tests {
             if calls > self.fail_after {
                 return Err(crate::errors::Error::Other("mock upload failure".into()));
             }
-            self.objects.lock().unwrap().insert(key.to_string(), data);
+            self.objects.lock().expect("mock object lock poisoned").insert(key.to_string(), data);
             Ok(())
         }
 
         async fn object_exists(&self, key: &str) -> Result<bool> {
-            Ok(self.objects.lock().unwrap().contains_key(key))
+            Ok(self.objects.lock().expect("mock object lock poisoned").contains_key(key))
         }
 
         async fn get_object(&self, key: &str) -> Result<Option<Vec<u8>>> {
-            Ok(self.objects.lock().unwrap().get(key).cloned())
+            Ok(self.objects.lock().expect("mock object lock poisoned").get(key).cloned())
         }
 
         async fn delete_object(&self, key: &str) -> Result<()> {
-            self.objects.lock().unwrap().remove(key);
+            self.objects.lock().expect("mock object lock poisoned").remove(key);
             Ok(())
         }
 
         async fn list_objects(&self, _prefix: &str) -> Result<Vec<String>> {
-            Ok(self.objects.lock().unwrap().keys().cloned().collect())
+            Ok(self.objects.lock().expect("mock object lock poisoned").keys().cloned().collect())
         }
 
         fn bucket(&self) -> &str {
@@ -613,14 +613,14 @@ mod tests {
 
     fn create_test_image(path: &std::path::Path) {
         let img = image::RgbaImage::new(2, 2);
-        img.save(path).unwrap();
+        img.save(path).expect("failed to save test image");
     }
 
     fn setup_folder() -> (tempfile::TempDir, PathBuf, ImageFolder) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
         let folder = ImageFolder::new(root.clone());
-        folder.ensure_dirs().unwrap();
+        folder.ensure_dirs().expect("failed to ensure dirs");
         (dir, root, folder)
     }
 
@@ -667,16 +667,16 @@ mod tests {
 
     #[tokio::test]
     async fn test_run_empty_dir() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
         let folder = ImageFolder::new(root.clone());
-        folder.ensure_dirs().unwrap();
+        folder.ensure_dirs().expect("failed to ensure dirs");
 
         let client = MockBucketClient::new("test-bucket", u32::MAX);
         let sizes: Vec<(String, u32)> =
             vec![("large".to_string(), 1024), ("medium".to_string(), 512)];
 
-        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.unwrap();
+        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.expect("batch upload should succeed");
         assert_eq!(uploaded, 0);
         assert_eq!(failed, 0);
     }
@@ -689,19 +689,18 @@ mod tests {
         let client = MockBucketClient::new("test-bucket", u32::MAX);
         let sizes: Vec<(String, u32)> = vec![("large".to_string(), 1024)];
 
-        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.unwrap();
+        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.expect("batch upload should succeed");
         assert_eq!(uploaded, 1);
         assert_eq!(failed, 0);
 
         // File moved to processed/
         let processed_dir = root.join(PROCESSED_DIR);
         let entries: Vec<_> = std::fs::read_dir(&processed_dir)
-            .unwrap()
-            .filter_map(|e| e.ok())
+.expect("failed to read dir")            .filter_map(|e| e.ok())
             .collect();
         assert_eq!(entries.len(), 1);
         let p = entries[0].path();
-        let name = p.file_name().unwrap().to_string_lossy();
+        let name = p.file_name().expect("file name should exist").to_string_lossy();
         assert!(name.starts_with("test_"));
     }
 
@@ -717,18 +716,16 @@ mod tests {
         let client = MockBucketClient::new("test-bucket", 4);
         let sizes: Vec<(String, u32)> = vec![("large".to_string(), 1024)];
 
-        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.unwrap();
+        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.expect("batch upload should succeed");
         assert_eq!(uploaded, 1);
         assert_eq!(failed, 1);
 
         // One file in processed/, one in failed/ (plus .error sidecar)
         let processed_entries: Vec<_> = std::fs::read_dir(root.join(PROCESSED_DIR))
-            .unwrap()
-            .filter_map(|e| e.ok())
+.expect("failed to read dir")            .filter_map(|e| e.ok())
             .collect();
         let failed_entries: Vec<_> = std::fs::read_dir(root.join(FAILED_DIR))
-            .unwrap()
-            .filter_map(|e| e.ok())
+.expect("failed to read dir")            .filter_map(|e| e.ok())
             .collect();
         assert!(!processed_entries.is_empty(), "expected files in processed/");
         assert!(!failed_entries.is_empty(), "expected files in failed/");
@@ -736,7 +733,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_run_dispatch_empty_dir() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
         let cli = Cli {
             bucket: Some("test-bucket".into()),
             access_key: Some("test-key".into()),
@@ -753,7 +750,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_dry_run_empty_dir() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
         let cli = Cli {
             bucket: None,
             access_key: None,

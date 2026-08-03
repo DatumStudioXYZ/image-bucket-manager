@@ -20,25 +20,25 @@ impl MockBucketClient {
 
 impl BucketClient for MockBucketClient {
     async fn upload(&self, key: &str, data: Vec<u8>) -> image_uploader::Result<()> {
-        self.objects.lock().unwrap().insert(key.to_string(), data);
+        self.objects.lock().expect("mock object lock poisoned").insert(key.to_string(), data);
         Ok(())
     }
 
     async fn object_exists(&self, key: &str) -> image_uploader::Result<bool> {
-        Ok(self.objects.lock().unwrap().contains_key(key))
+        Ok(self.objects.lock().expect("mock object lock poisoned").contains_key(key))
     }
 
     async fn get_object(&self, key: &str) -> image_uploader::Result<Option<Vec<u8>>> {
-        Ok(self.objects.lock().unwrap().get(key).cloned())
+        Ok(self.objects.lock().expect("mock object lock poisoned").get(key).cloned())
     }
 
     async fn delete_object(&self, key: &str) -> image_uploader::Result<()> {
-        self.objects.lock().unwrap().remove(key);
+        self.objects.lock().expect("mock object lock poisoned").remove(key);
         Ok(())
     }
 
     async fn list_objects(&self, prefix: &str) -> image_uploader::Result<Vec<String>> {
-        let objects = self.objects.lock().unwrap();
+        let objects = self.objects.lock().expect("mock object lock poisoned");
         let mut keys: Vec<String> = objects
             .keys()
             .filter(|k| k.starts_with(prefix))
@@ -58,24 +58,24 @@ fn create_test_image(path: &Path) {
     for (x, y, pixel) in img.enumerate_pixels_mut() {
         *pixel = image::Rgb([x as u8, y as u8, 128]);
     }
-    img.save(path).unwrap();
+    img.save(path).expect("failed to save test image");
 }
 
 #[tokio::test]
 async fn test_basic_upload() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
     let img_path = dir.path().join("test.png");
     create_test_image(&img_path);
 
     let client = MockBucketClient::new("test-bucket");
     let payload = upload_image_variants(&img_path, &client, &[("medium", 80)], None)
         .await
-        .unwrap();
+        .expect("upload should succeed");
 
     assert_eq!(payload.original_hash.len(), 10);
     assert_eq!(payload.images.len(), 4);
 
-    let objects = client.objects.lock().unwrap();
+    let objects = client.objects.lock().expect("mock object lock poisoned");
 
     assert!(objects.contains_key("test-original.avif"));
     assert!(objects.contains_key("test-original.webp"));
@@ -85,14 +85,14 @@ async fn test_basic_upload() {
     assert!(objects.contains_key("test.json"));
     assert!(objects.contains_key("picture.yml"));
 
-    let yaml_content = String::from_utf8_lossy(objects.get("picture.yml").unwrap());
+    let yaml_content = String::from_utf8_lossy(objects.get("picture.yml").expect("picture.yml should exist"));
     assert!(yaml_content.contains("test"));
     assert!(yaml_content.contains(&payload.original_hash));
 }
 
 #[tokio::test]
 async fn test_skips_larger_sizes() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
     let img_path = dir.path().join("test.png");
     create_test_image(&img_path);
 
@@ -104,11 +104,11 @@ async fn test_skips_larger_sizes() {
         None,
     )
     .await
-    .unwrap();
+    .expect("upload should succeed");
 
     assert_eq!(payload.images.len(), 4);
 
-    let objects = client.objects.lock().unwrap();
+    let objects = client.objects.lock().expect("mock object lock poisoned");
     assert!(objects.contains_key("test-original.avif"));
     assert!(objects.contains_key("test-medium.avif"));
     assert!(!objects.contains_key("test-large.avif"));
@@ -117,7 +117,7 @@ async fn test_skips_larger_sizes() {
 
 #[tokio::test]
 async fn test_override_none_errors_on_existing() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
     let img_path = dir.path().join("test.png");
     create_test_image(&img_path);
 
@@ -125,7 +125,7 @@ async fn test_override_none_errors_on_existing() {
     client
         .objects
         .lock()
-        .unwrap()
+.expect("mock object lock poisoned")
         .insert("test.json".to_string(), vec![]);
 
     let result =
@@ -136,7 +136,7 @@ async fn test_override_none_errors_on_existing() {
 
 #[tokio::test]
 async fn test_override_existing_replaces() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
     let img_path = dir.path().join("test.png");
     create_test_image(&img_path);
 
@@ -145,12 +145,12 @@ async fn test_override_existing_replaces() {
     client
         .objects
         .lock()
-        .unwrap()
+.expect("mock object lock poisoned")
         .insert("test-original.avif".to_string(), vec![1, 2, 3]);
     client
         .objects
         .lock()
-        .unwrap()
+.expect("mock object lock poisoned")
         .insert("test.json".to_string(), vec![4, 5, 6]);
 
     upload_image_variants(
@@ -160,19 +160,19 @@ async fn test_override_existing_replaces() {
         Some(OverridePolicy::Existing),
     )
     .await
-    .unwrap();
+    .expect("upload should succeed");
 
-    let objects = client.objects.lock().unwrap();
+    let objects = client.objects.lock().expect("mock object lock poisoned");
     assert_ne!(
-        objects.get("test-original.avif").unwrap(),
+        objects.get("test-original.avif").expect("test-original.avif should exist"),
         &vec![1u8, 2, 3]
     );
-    assert_ne!(objects.get("test.json").unwrap(), &vec![4u8, 5, 6]);
+    assert_ne!(objects.get("test.json").expect("test.json should exist"), &vec![4u8, 5, 6]);
 }
 
 #[tokio::test]
 async fn test_same_image_same_hash() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
     let img_path = dir.path().join("test.png");
     create_test_image(&img_path);
 
@@ -180,34 +180,34 @@ async fn test_same_image_same_hash() {
     let payload1 =
         upload_image_variants(&img_path, &client, &[("medium", 80)], Some(OverridePolicy::Existing))
             .await
-            .unwrap();
+            .expect("upload should succeed");
 
     let payload2 =
         upload_image_variants(&img_path, &client, &[("medium", 80)], Some(OverridePolicy::Existing))
             .await
-            .unwrap();
+            .expect("upload should succeed");
 
     assert_eq!(payload1.original_hash, payload2.original_hash);
 }
 
 #[tokio::test]
 async fn test_get_object_returns_none_for_missing() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
     let img_path = dir.path().join("test.png");
     create_test_image(&img_path);
 
     let empty_client = MockBucketClient::new("test-bucket");
-    let result = empty_client.get_object("nonexistent").await.unwrap();
+    let result = empty_client.get_object("nonexistent").await.expect("get_object should succeed");
     assert!(result.is_none());
 
     let client = MockBucketClient::new("test-bucket");
     upload_image_variants(&img_path, &client, &[("medium", 80)], None)
         .await
-        .unwrap();
+        .expect("upload should succeed");
 
-    let exists = client.get_object("test-original.avif").await.unwrap();
+    let exists = client.get_object("test-original.avif").await.expect("get_object should succeed");
     assert!(exists.is_some());
 
-    let missing = client.get_object("nope.avif").await.unwrap();
+    let missing = client.get_object("nope.avif").await.expect("get_object should succeed");
     assert!(missing.is_none());
 }

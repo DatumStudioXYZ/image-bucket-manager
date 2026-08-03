@@ -491,7 +491,7 @@ mod tests {
             }),
         });
         let resolved = resolve_config(CliOverrides::default(), file, &EnvVars::default());
-        let ai = resolved.ai.unwrap();
+        let ai = resolved.ai.expect("ai config should be set");
         assert!(matches!(ai.provider, AiProvider::Gemini));
         assert_eq!(ai.api_key, "ai-key");
         assert!(ai.remove_sensitive);

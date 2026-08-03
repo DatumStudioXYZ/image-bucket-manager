@@ -51,10 +51,8 @@ pub fn collect_text_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     for path in paths {
         if path.is_dir() {
             collect_dir(path, &mut files)?;
-        } else if path.is_file() {
-            if is_text_file(path) {
-                files.push(path.clone());
-            }
+        } else if path.is_file() && is_text_file(path) {
+            files.push(path.clone());
         }
     }
     files.sort();
@@ -281,73 +279,73 @@ mod tests {
 
     #[test]
     fn test_is_text_file_by_extension() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
         let md = dir.path().join("test.md");
-        std::fs::write(&md, "# hello").unwrap();
+        std::fs::write(&md, "# hello").expect("failed to write test file");
         assert!(is_text_file(&md));
 
         let rs = dir.path().join("test.rs");
-        std::fs::write(&rs, "fn main() {}").unwrap();
+        std::fs::write(&rs, "fn main() {}").expect("failed to write test file");
         assert!(is_text_file(&rs));
     }
 
     #[test]
     fn test_is_text_file_rejects_binary_ext() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
         let png = dir.path().join("test.png");
-        std::fs::write(&png, &[0x89, 0x50, 0x4E, 0x47]).unwrap();
+        std::fs::write(&png, [0x89, 0x50, 0x4E, 0x47]).expect("failed to write test file");
         assert!(!is_text_file(&png));
     }
 
     #[test]
     fn test_is_text_file_no_extension() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
         let noext = dir.path().join("Makefile");
-        std::fs::write(&noext, "all:\n\techo hi").unwrap();
+        std::fs::write(&noext, "all:\n\techo hi").expect("failed to write test file");
         assert!(is_text_file(&noext));
 
         let binary = dir.path().join("binary");
-        std::fs::write(&binary, &[0u8, 1, 2, 3]).unwrap();
+        std::fs::write(&binary, [0u8, 1, 2, 3]).expect("failed to write test file");
         assert!(!is_text_file(&binary));
     }
 
     #[test]
     fn test_collect_text_files_single_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
         let md = dir.path().join("doc.md");
-        std::fs::write(&md, "content").unwrap();
-        let files = collect_text_files(&[md.clone()]).unwrap();
+        std::fs::write(&md, "content").expect("failed to write test file");
+        let files = collect_text_files(std::slice::from_ref(&md)).expect("failed to collect text files");
         assert_eq!(files, vec![md]);
     }
 
     #[test]
     fn test_collect_text_files_recursive() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.md"), "a").unwrap();
-        std::fs::create_dir(dir.path().join("sub")).unwrap();
-        std::fs::write(dir.path().join("sub").join("b.txt"), "b").unwrap();
-        let files = collect_text_files(&[dir.path().to_path_buf()]).unwrap();
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
+        std::fs::write(dir.path().join("a.md"), "a").expect("failed to write test file");
+        std::fs::create_dir(dir.path().join("sub")).expect("failed to create test dir");
+        std::fs::write(dir.path().join("sub").join("b.txt"), "b").expect("failed to write test file");
+        let files = collect_text_files(&[dir.path().to_path_buf()]).expect("failed to collect text files");
         assert_eq!(files.len(), 2);
     }
 
     #[test]
     fn test_collect_text_files_skips_hidden_and_binary() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(".hidden.md"), "secret").unwrap();
-        std::fs::write(dir.path().join("image.png"), "not-real-png").unwrap();
-        std::fs::write(dir.path().join("doc.md"), "visible").unwrap();
-        let files = collect_text_files(&[dir.path().to_path_buf()]).unwrap();
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
+        std::fs::write(dir.path().join(".hidden.md"), "secret").expect("failed to write test file");
+        std::fs::write(dir.path().join("image.png"), "not-real-png").expect("failed to write test file");
+        std::fs::write(dir.path().join("doc.md"), "visible").expect("failed to write test file");
+        let files = collect_text_files(&[dir.path().to_path_buf()]).expect("failed to collect text files");
         assert_eq!(files.len(), 1);
         assert!(files[0].ends_with("doc.md"));
     }
 
     #[test]
     fn test_collect_text_files_skips_node_modules() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("node_modules")).unwrap();
-        std::fs::write(dir.path().join("node_modules").join("pkg.md"), "nope").unwrap();
-        std::fs::write(dir.path().join("root.md"), "yes").unwrap();
-        let files = collect_text_files(&[dir.path().to_path_buf()]).unwrap();
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
+        std::fs::create_dir_all(dir.path().join("node_modules")).expect("failed to create test dir");
+        std::fs::write(dir.path().join("node_modules").join("pkg.md"), "nope").expect("failed to write test file");
+        std::fs::write(dir.path().join("root.md"), "yes").expect("failed to write test file");
+        let files = collect_text_files(&[dir.path().to_path_buf()]).expect("failed to collect text files");
         assert_eq!(files.len(), 1);
         assert!(files[0].ends_with("root.md"));
     }
