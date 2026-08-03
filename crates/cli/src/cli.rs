@@ -98,6 +98,12 @@ pub enum Commands {
     },
 }
 
+/// Dispatch the CLI command to its handler.
+///
+/// # Errors
+///
+/// Returns an error if the command's underlying operation fails (S3 access,
+/// config resolution, upload, download, or file handling).
 pub async fn dispatch(cli: &Cli) -> Result<()> {
     match &cli.command {
         Commands::Add { paths } => {
@@ -106,15 +112,18 @@ pub async fn dispatch(cli: &Cli) -> Result<()> {
         }
         Commands::List { prefix } => {
             let config = build_bucket_config(cli);
-            run_list(prefix, &config).await
+            run_list(prefix.as_deref(), &config).await
         }
         Commands::Delete { base_name } | Commands::Remove { base_name } => {
             let config = build_bucket_config(cli);
             run_delete(base_name, &config).await
         }
         Commands::Init => run_init(),
-        Commands::ConfigCheck { dir } => run_config_check(cli, dir).await,
-        Commands::DryRun { dir } => run_dry_run(cli, dir).await,
+        Commands::ConfigCheck { dir } => {
+            run_config_check(cli, dir);
+            Ok(())
+        }
+        Commands::DryRun { dir } => run_dry_run(cli, dir),
         Commands::Run { dir } => run_run(cli, dir).await,
         Commands::Watch { dir } => run_watch(cli, dir).await,
         Commands::Extract { paths, size, format, output } => {
@@ -146,7 +155,7 @@ fn resolve_config_from_cli(cli: &Cli, dir: &Path) -> ResolvedConfig {
     let env = EnvVars::from_env();
     let file_path = find_in_dir(dir);
     let file = file_path.as_ref().and_then(|p| parse_file(p).ok());
-    resolve_config(cli_overrides, file, &env)
+    resolve_config(&cli_overrides, file.as_ref(), &env)
 }
 
 async fn run_add(paths: &[PathBuf], config: &BucketConfig) -> Result<()> {
@@ -183,17 +192,22 @@ async fn run_add(paths: &[PathBuf], config: &BucketConfig) -> Result<()> {
     Ok(())
 }
 
-async fn run_list(prefix: &Option<String>, config: &BucketConfig) -> Result<()> {
+async fn run_list(prefix: Option<&str>, config: &BucketConfig) -> Result<()> {
     let client = create_aws_s3_client(config).await?;
-    let pfx = prefix.as_deref().unwrap_or("");
+    let pfx = prefix.unwrap_or("");
     let keys = client.list_objects(pfx).await?;
 
     let mut base_names: Vec<&str> = keys
         .iter()
-        .filter(|k| k.ends_with(".json") && *k != "picture.yml")
+        .filter(|k| {
+            *k != "picture.yml"
+                && std::path::Path::new(k)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        })
         .map(|k| k.trim_end_matches(".json"))
         .collect();
-    base_names.sort();
+    base_names.sort_unstable();
 
     for name in base_names {
         println!("{name}");
@@ -208,7 +222,7 @@ async fn run_delete(base_name: &str, config: &BucketConfig) -> Result<()> {
     Ok(())
 }
 
-async fn run_config_check(cli: &Cli, dir: &Path) -> Result<()> {
+fn run_config_check(cli: &Cli, dir: &Path) {
     let resolved = resolve_config_from_cli(cli, dir);
     let file_path = find_in_dir(dir);
 
@@ -222,10 +236,10 @@ async fn run_config_check(cli: &Cli, dir: &Path) -> Result<()> {
     println!("Resolved config:");
     println!("  bucket:      {}", resolved.bucket);
     println!("  access_key:  {}", resolved.access_key);
-    if !resolved.secret_key.is_empty() {
-        println!("  secret_key:  ***");
-    } else {
+    if resolved.secret_key.is_empty() {
         println!("  secret_key:  (not set)");
+    } else {
+        println!("  secret_key:  ***");
     }
     println!("  region:      {}", resolved.region);
     println!("  endpoint:    {}", resolved.endpoint);
@@ -233,10 +247,10 @@ async fn run_config_check(cli: &Cli, dir: &Path) -> Result<()> {
     let sizes_str = resolved
         .sizes
         .iter()
-        .map(|(l, w)| format!("{}({})", l, w))
+        .map(|(l, w)| format!("{l}({w})"))
         .collect::<Vec<_>>()
         .join(", ");
-    println!("  sizes:       {}", sizes_str);
+    println!("  sizes:       {sizes_str}");
     if let Some(ai) = &resolved.ai {
         println!("  ai:");
         println!("    provider:         {:?}", ai.provider);
@@ -254,11 +268,9 @@ async fn run_config_check(cli: &Cli, dir: &Path) -> Result<()> {
     } else {
         println!("  ai:           (not configured)");
     }
-
-    Ok(())
 }
 
-async fn run_dry_run(cli: &Cli, dir: &Path) -> Result<()> {
+fn run_dry_run(cli: &Cli, dir: &Path) -> Result<()> {
     let resolved = resolve_config_from_cli(cli, dir);
     let folder = ImageFolder::new(dir.to_path_buf());
 
@@ -274,7 +286,7 @@ async fn run_dry_run(cli: &Cli, dir: &Path) -> Result<()> {
     let sizes_str = resolved
         .sizes
         .iter()
-        .map(|(l, w)| format!("{}({})", l, w))
+        .map(|(l, w)| format!("{l}({w})"))
         .collect::<Vec<_>>()
         .join(", ");
     println!(
@@ -369,19 +381,19 @@ async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
         {
             Ok(_) => {
                 folder.move_to_processed(&entry.path)?;
-                println!("  ✓ {} → processed/", file_name);
+                println!("  ✓ {file_name} → processed/");
                 uploaded += 1;
             }
             Err(e) => {
                 folder.move_to_failed(&entry.path, &e.to_string())?;
-                println!("  ✗ {} → failed/: {}", file_name, e);
+                println!("  ✗ {file_name} → failed/: {e}");
                 failed += 1;
             }
         }
     }
 
     println!();
-    println!("Uploaded {}, failed {}", uploaded, failed);
+    println!("Uploaded {uploaded}, failed {failed}");
 
     Ok(())
 }
@@ -420,11 +432,11 @@ async fn run_watch(cli: &Cli, dir: &Path) -> Result<()> {
             {
                 Ok(_) => {
                     folder.move_to_processed(&entry.path)?;
-                    println!("  ✓ {} → processed/", file_name);
+                    println!("  ✓ {file_name} → processed/");
                 }
                 Err(e) => {
                     folder.move_to_failed(&entry.path, &e.to_string())?;
-                    println!("  ✗ {} → failed/: {}", file_name, e);
+                    println!("  ✗ {file_name} → failed/: {e}");
                 }
             }
         }
@@ -482,11 +494,11 @@ async fn run_watch(cli: &Cli, dir: &Path) -> Result<()> {
                 )) {
                     Ok(_) => {
                         let _ = folder.move_to_processed(path);
-                        println!("  ✓ {} → processed/", file_name);
+                        println!("  ✓ {file_name} → processed/");
                     }
                     Err(e) => {
                         let _ = folder.move_to_failed(path, &e.to_string());
-                        println!("  ✗ {} → failed/: {}", file_name, e);
+                        println!("  ✗ {file_name} → failed/: {e}");
                     }
                 }
             }
@@ -540,12 +552,15 @@ fn applicable_sizes(original_width: u32, sizes: &[(String, u32)]) -> Vec<String>
 }
 
 fn format_size(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    if bytes as f64 >= MB {
-        format!("{:.1} MB", bytes as f64 / MB)
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    let (unit, label) = if bytes >= MB { (MB, "MB") } else { (KB, "KB") };
+    let whole = bytes / unit;
+    let tenths = ((bytes % unit) * 10 + unit / 2) / unit;
+    if tenths >= 10 {
+        format!("{}.0 {label}", whole + 1)
     } else {
-        format!("{:.1} KB", bytes as f64 / KB)
+        format!("{whole}.{tenths} {label}")
     }
 }
 
@@ -635,8 +650,8 @@ mod tests {
 
     #[test]
     fn test_format_size_mb() {
-        assert_eq!(format_size(1048576), "1.0 MB");
-        assert_eq!(format_size(2097152), "2.0 MB");
+        assert_eq!(format_size(1_048_576), "1.0 MB");
+        assert_eq!(format_size(2_097_152), "2.0 MB");
     }
 
     #[test]
@@ -696,7 +711,7 @@ mod tests {
         // File moved to processed/
         let processed_dir = root.join(PROCESSED_DIR);
         let entries: Vec<_> = std::fs::read_dir(&processed_dir)
-.expect("failed to read dir")            .filter_map(|e| e.ok())
+.expect("failed to read dir")            .filter_map(std::result::Result::ok)
             .collect();
         assert_eq!(entries.len(), 1);
         let p = entries[0].path();
@@ -722,10 +737,10 @@ mod tests {
 
         // One file in processed/, one in failed/ (plus .error sidecar)
         let processed_entries: Vec<_> = std::fs::read_dir(root.join(PROCESSED_DIR))
-.expect("failed to read dir")            .filter_map(|e| e.ok())
+.expect("failed to read dir")            .filter_map(std::result::Result::ok)
             .collect();
         let failed_entries: Vec<_> = std::fs::read_dir(root.join(FAILED_DIR))
-.expect("failed to read dir")            .filter_map(|e| e.ok())
+.expect("failed to read dir")            .filter_map(std::result::Result::ok)
             .collect();
         assert!(!processed_entries.is_empty(), "expected files in processed/");
         assert!(!failed_entries.is_empty(), "expected files in failed/");

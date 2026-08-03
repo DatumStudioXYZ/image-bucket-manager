@@ -89,30 +89,27 @@ fn collect_dir(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
 }
 
 fn is_text_file(path: &Path) -> bool {
-    match path.extension().and_then(|e| e.to_str()) {
-        Some(ext) => {
-            let ext_lower = ext.to_lowercase();
-            if BINARY_EXTENSIONS.contains(&ext_lower.as_str()) {
-                return false;
-            }
-            if TEXT_EXTENSIONS.contains(&ext_lower.as_str()) {
-                return true;
-            }
-            if ext_lower.len() > 1 && ext_lower.len() < 6 {
-                return true;
-            }
-            false
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        let ext_lower = ext.to_lowercase();
+        if BINARY_EXTENSIONS.contains(&ext_lower.as_str()) {
+            return false;
         }
-        None => {
-            // No extension — check first bytes for null byte
-            let Ok(buf) = std::fs::read(path) else {
-                return false;
-            };
-            if buf.len() > 8192 {
-                !buf[..8192].contains(&0)
-            } else {
-                !buf.contains(&0)
-            }
+        if TEXT_EXTENSIONS.contains(&ext_lower.as_str()) {
+            return true;
+        }
+        if ext_lower.len() > 1 && ext_lower.len() < 6 {
+            return true;
+        }
+        false
+    } else {
+        // No extension — check first bytes for null byte
+        let Ok(buf) = std::fs::read(path) else {
+            return false;
+        };
+        if buf.len() > 8192 {
+            !buf[..8192].contains(&0)
+        } else {
+            !buf.contains(&0)
         }
     }
 }
@@ -145,9 +142,8 @@ pub async fn download_wiki_images(
     // Collect all unique wiki links
     let mut links_map: std::collections::BTreeMap<String, WikiLink> = std::collections::BTreeMap::new();
     for file in &files {
-        let content = match std::fs::read_to_string(file) {
-            Ok(c) => c,
-            Err(_) => continue,
+        let Ok(content) = std::fs::read_to_string(file) else {
+            continue;
         };
         let links = parse_wiki_links(&content);
         for link in links {

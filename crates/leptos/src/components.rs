@@ -1,3 +1,5 @@
+#![allow(clippy::must_use_candidate, clippy::needless_pass_by_value)]
+
 use leptos::prelude::*;
 
 #[component]

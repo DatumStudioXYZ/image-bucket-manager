@@ -16,7 +16,7 @@ pub async fn upload_json_metadata(
     payload: &UploadPayload,
 ) -> Result<()> {
     let json_payload = serde_json::to_vec_pretty(payload)?;
-    let json_key = format!("{}.json", base_name);
+    let json_key = format!("{base_name}.json");
     s3_client.upload(&json_key, json_payload).await
 }
 
@@ -50,7 +50,11 @@ where
     s3_client.upload(picture_key, yaml_payload).await
 }
 
-/// Remove a record from picture.yml by base_name
+/// Remove a record from picture.yml by `base_name`
+///
+/// # Errors
+///
+/// Returns an error if `picture.yml` cannot be fetched, parsed, or uploaded.
 pub async fn remove_from_picture_yaml(s3_client: &impl BucketClient, base_name: &str) -> Result<()> {
     let picture_key = "picture.yml";
     let mut records: Vec<PictureRecord> =

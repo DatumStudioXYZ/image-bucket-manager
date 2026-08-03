@@ -10,6 +10,7 @@ use axum::{
 };
 use futures_util::stream::Stream;
 use serde::Deserialize;
+use tokio::io::AsyncBufReadExt;
 use tokio::sync::broadcast;
 use tower_http::cors::CorsLayer;
 
@@ -19,7 +20,6 @@ use crate::protocol::{self, JsonRpcRequest, JsonRpcResponse, ServerState};
 
 pub async fn run_stdio_transport(state: ServerState) -> Result<(), Box<dyn Error + Send + Sync>> {
     let stdin = tokio::io::BufReader::new(tokio::io::stdin());
-    use tokio::io::AsyncBufReadExt;
     let mut lines = stdin.lines();
 
     while let Ok(Some(line)) = lines.next_line().await {
@@ -34,7 +34,7 @@ pub async fn run_stdio_transport(state: ServerState) -> Result<(), Box<dyn Error
                 continue;
             }
         };
-        let resp = protocol::handle_request(&state, req);
+        let resp = protocol::handle_request(&state, &req);
         println!("{}", serialize_response(&resp));
     }
     Ok(())
@@ -85,7 +85,7 @@ async fn sse_handler(
                 Ok(msg) => {
                     yield Ok(Event::default().event("message").data(msg));
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => break,
             }
         }
@@ -101,15 +101,12 @@ async fn message_handler(
 ) -> String {
     let (state, tx) = &*state;
 
-    let req: JsonRpcRequest = match serde_json::from_str(&body) {
-        Ok(r) => r,
-        Err(_) => {
-            let err = JsonRpcResponse::invalid_request(None, "Invalid JSON-RPC");
-            return serialize_response(&err);
-        }
+    let req: JsonRpcRequest = if let Ok(r) = serde_json::from_str(&body) { r } else {
+        let err = JsonRpcResponse::invalid_request(None, "Invalid JSON-RPC");
+        return serialize_response(&err);
     };
 
-    let resp = protocol::handle_request(state, req);
+    let resp = protocol::handle_request(state, &req);
     let out = serialize_response(&resp);
 
     // If there's a session_id, send the response via SSE

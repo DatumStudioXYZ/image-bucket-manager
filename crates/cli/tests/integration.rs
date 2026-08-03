@@ -38,8 +38,10 @@ impl BucketClient for MockBucketClient {
     }
 
     async fn list_objects(&self, prefix: &str) -> image_uploader::Result<Vec<String>> {
-        let objects = self.objects.lock().expect("mock object lock poisoned");
-        let mut keys: Vec<String> = objects
+        let mut keys: Vec<String> = self
+            .objects
+            .lock()
+            .expect("mock object lock poisoned")
             .keys()
             .filter(|k| k.starts_with(prefix))
             .cloned()
@@ -56,7 +58,11 @@ impl BucketClient for MockBucketClient {
 fn create_test_image(path: &Path) {
     let mut img = image::RgbImage::new(100, 100);
     for (x, y, pixel) in img.enumerate_pixels_mut() {
-        *pixel = image::Rgb([x as u8, y as u8, 128]);
+        *pixel = image::Rgb([
+            u8::try_from(x).expect("test image width fits in u8"),
+            u8::try_from(y).expect("test image height fits in u8"),
+            128,
+        ]);
     }
     img.save(path).expect("failed to save test image");
 }
@@ -88,6 +94,7 @@ async fn test_basic_upload() {
     let yaml_content = String::from_utf8_lossy(objects.get("picture.yml").expect("picture.yml should exist"));
     assert!(yaml_content.contains("test"));
     assert!(yaml_content.contains(&payload.original_hash));
+    drop(objects);
 }
 
 #[tokio::test]
@@ -113,6 +120,7 @@ async fn test_skips_larger_sizes() {
     assert!(objects.contains_key("test-medium.avif"));
     assert!(!objects.contains_key("test-large.avif"));
     assert!(!objects.contains_key("test-huge.avif"));
+    drop(objects);
 }
 
 #[tokio::test]
@@ -168,6 +176,7 @@ async fn test_override_existing_replaces() {
         &vec![1u8, 2, 3]
     );
     assert_ne!(objects.get("test.json").expect("test.json should exist"), &vec![4u8, 5, 6]);
+    drop(objects);
 }
 
 #[tokio::test]

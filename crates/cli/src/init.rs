@@ -5,6 +5,12 @@ use dialoguer::{Confirm, Input, Select};
 use crate::config_file::{AiConfig, FileConfig, SizeEntry};
 use crate::errors::{Error, Result};
 
+/// Interactively create a `.im.toml` configuration file.
+///
+/// # Errors
+///
+/// Returns an error if a prompt fails, the config cannot be serialized, or the
+/// file cannot be written.
 pub fn run_init() -> Result<()> {
     let path = PathBuf::from(".im.toml");
 
@@ -23,20 +29,42 @@ pub fn run_init() -> Result<()> {
     println!("── im init ──────────────────────────────────────");
     println!("Let's set up your .im.toml configuration file.\n");
 
-    // ── Bucket ───────────────────────────────────────────────
-    let bucket: String = Input::new()
-        .with_prompt("Bucket name")
-        .interact_text()
-        .map_err(|e| Error::Other(e.to_string()))?;
+    let bucket = prompt_string("Bucket name", None)?;
+    let region = prompt_string("Region", Some("us-east-1"))?;
+    let endpoint = prompt_endpoint()?;
+    let sizes = prompt_sizes()?;
+    let ai = prompt_ai()?;
 
-    // ── Region ───────────────────────────────────────────────
-    let region: String = Input::new()
-        .with_prompt("Region")
-        .default("us-east-1".into())
-        .interact_text()
-        .map_err(|e| Error::Other(e.to_string()))?;
+    let config = FileConfig {
+        bucket: Some(bucket),
+        region: Some(region),
+        endpoint,
+        sizes: Some(sizes),
+        ai,
+    };
 
-    // ── Endpoint ─────────────────────────────────────────────
+    let toml_str = toml::to_string_pretty(&config)
+        .map_err(|e| Error::Other(format!("Failed to serialize config: {e}")))?;
+
+    std::fs::write(&path, toml_str)?;
+    println!("\n✓ Created .im.toml");
+
+    Ok(())
+}
+
+/// Prompt for a free-form string, optionally with a default value.
+fn prompt_string(prompt: &str, default: Option<&str>) -> Result<String> {
+    let mut input = Input::<String>::new().with_prompt(prompt);
+    if let Some(d) = default {
+        input = input.default(d.into());
+    }
+    input
+        .interact_text()
+        .map_err(|e| Error::Other(e.to_string()))
+}
+
+/// Prompt for the S3-compatible endpoint selection.
+fn prompt_endpoint() -> Result<Option<String>> {
     let endpoint_options = &[
         "aws (Amazon Web Services)",
         "Cloudflare R2",
@@ -51,39 +79,27 @@ pub fn run_init() -> Result<()> {
         .interact()
         .map_err(|e| Error::Other(e.to_string()))?;
 
-    let endpoint: Option<String> = match endpoint_selection {
-        0 => None,
+    match endpoint_selection {
+        0 => Ok(None),
         1 => {
-            let account: String = Input::new()
-                .with_prompt("Cloudflare account ID")
-                .interact_text()
-                .map_err(|e| Error::Other(e.to_string()))?;
-            Some(format!("https://{}.r2.cloudflarestorage.com", account))
+            let account = prompt_string("Cloudflare account ID", None)?;
+            Ok(Some(format!("https://{account}.r2.cloudflarestorage.com")))
         }
-        2 => Some(
-            Input::new()
-                .with_prompt(
-                    "Backblaze B2 endpoint\n  (e.g. https://s3.us-west-004.backblazeb2.com)",
-                )
-                .interact_text()
-                .map_err(|e| Error::Other(e.to_string()))?,
-        ),
-        3 => Some(
-            Input::new()
-                .with_prompt("MinIO endpoint\n  (e.g. http://localhost:9000)")
-                .interact_text()
-                .map_err(|e| Error::Other(e.to_string()))?,
-        ),
-        4 => Some(
-            Input::new()
-                .with_prompt("Custom endpoint URL")
-                .interact_text()
-                .map_err(|e| Error::Other(e.to_string()))?,
-        ),
+        2 => Ok(Some(prompt_string(
+            "Backblaze B2 endpoint\n  (e.g. https://s3.us-west-004.backblazeb2.com)",
+            None,
+        )?)),
+        3 => Ok(Some(prompt_string(
+            "MinIO endpoint\n  (e.g. http://localhost:9000)",
+            None,
+        )?)),
+        4 => Ok(Some(prompt_string("Custom endpoint URL", None)?)),
         _ => unreachable!(),
-    };
+    }
+}
 
-    // ── Sizes ────────────────────────────────────────────────
+/// Prompt for which image sizes to generate.
+fn prompt_sizes() -> Result<Vec<SizeEntry>> {
     let size_options = &[
         "Large (1024) + Medium (512)",
         "Large (1920) + Medium (1024) + Thumb (320)",
@@ -96,8 +112,8 @@ pub fn run_init() -> Result<()> {
         .interact()
         .map_err(|e| Error::Other(e.to_string()))?;
 
-    let sizes: Vec<SizeEntry> = match size_selection {
-        0 => vec![
+    match size_selection {
+        0 => Ok(vec![
             SizeEntry {
                 label: "large".into(),
                 width: 1024,
@@ -106,8 +122,8 @@ pub fn run_init() -> Result<()> {
                 label: "medium".into(),
                 width: 512,
             },
-        ],
-        1 => vec![
+        ]),
+        1 => Ok(vec![
             SizeEntry {
                 label: "large".into(),
                 width: 1920,
@@ -120,19 +136,13 @@ pub fn run_init() -> Result<()> {
                 label: "thumb".into(),
                 width: 320,
             },
-        ],
+        ]),
         2 => {
             let mut custom = Vec::new();
             loop {
-                let label: String = Input::new()
-                    .with_prompt("Size label (e.g. large)")
-                    .interact_text()
-                    .map_err(|e| Error::Other(e.to_string()))?;
+                let label = prompt_string("Size label (e.g. large)", None)?;
                 let width: u32 = loop {
-                    let input: String = Input::new()
-                        .with_prompt("Width in pixels")
-                        .interact_text()
-                        .map_err(|e| Error::Other(e.to_string()))?;
+                    let input = prompt_string("Width in pixels", None)?;
                     match input.parse() {
                         Ok(w) if w > 0 => break w,
                         _ => eprintln!("  Enter a positive number."),
@@ -149,85 +159,64 @@ pub fn run_init() -> Result<()> {
                     break;
                 }
             }
-            custom
+            Ok(custom)
         }
         _ => unreachable!(),
-    };
+    }
+}
 
-    // ── AI configuration ─────────────────────────────────────
+/// Prompt for AI description/removal configuration.
+fn prompt_ai() -> Result<Option<AiConfig>> {
     let configure_ai = Confirm::new()
         .with_prompt("Configure AI description/removal?")
         .default(false)
         .interact()
         .map_err(|e| Error::Other(e.to_string()))?;
 
-    let ai: Option<AiConfig> = if configure_ai {
-        let ai_options = &["OpenAI", "Gemini"];
-        let ai_selection = Select::new()
-            .with_prompt("AI provider")
-            .items(ai_options)
-            .default(0)
-            .interact()
-            .map_err(|e| Error::Other(e.to_string()))?;
-        let provider = Some(ai_options[ai_selection].to_lowercase());
+    if !configure_ai {
+        return Ok(None);
+    }
 
-        let api_key: String = Input::new()
-            .with_prompt("API key")
-            .interact_text()
-            .map_err(|e| Error::Other(e.to_string()))?;
+    let ai_options = &["OpenAI", "Gemini"];
+    let ai_selection = Select::new()
+        .with_prompt("AI provider")
+        .items(ai_options)
+        .default(0)
+        .interact()
+        .map_err(|e| Error::Other(e.to_string()))?;
+    let provider = Some(ai_options[ai_selection].to_lowercase());
 
-        let remove_sensitive = Confirm::new()
-            .with_prompt("Remove sensitive keywords?")
-            .default(false)
-            .interact()
-            .map_err(|e| Error::Other(e.to_string()))?;
+    let api_key = prompt_string("API key", None)?;
 
-        let describe = Confirm::new()
-            .with_prompt("Generate image descriptions?")
-            .default(false)
-            .interact()
-            .map_err(|e| Error::Other(e.to_string()))?;
+    let remove_sensitive = Confirm::new()
+        .with_prompt("Remove sensitive keywords?")
+        .default(false)
+        .interact()
+        .map_err(|e| Error::Other(e.to_string()))?;
 
-        let keywords: Option<Vec<String>> = if remove_sensitive {
-            let kw: String = Input::new()
-                .with_prompt("Sensitive keywords (comma-separated)")
-                .interact_text()
-                .map_err(|e| Error::Other(e.to_string()))?;
-            Some(
-                kw.split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect(),
-            )
-        } else {
-            None
-        };
+    let describe = Confirm::new()
+        .with_prompt("Generate image descriptions?")
+        .default(false)
+        .interact()
+        .map_err(|e| Error::Other(e.to_string()))?;
 
-        Some(AiConfig {
-            provider,
-            api_key: Some(api_key),
-            remove_sensitive: Some(remove_sensitive),
-            keywords,
-            describe: Some(describe),
-        })
+    let keywords: Option<Vec<String>> = if remove_sensitive {
+        let kw = prompt_string("Sensitive keywords (comma-separated)", None)?;
+        Some(
+            kw.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
+        )
     } else {
         None
     };
 
-    // ── Write TOML ───────────────────────────────────────────
-    let config = FileConfig {
-        bucket: Some(bucket),
-        region: Some(region),
-        endpoint,
-        sizes: Some(sizes),
-        ai,
-    };
-
-    let toml_str = toml::to_string_pretty(&config)
-        .map_err(|e| Error::Other(format!("Failed to serialize config: {e}")))?;
-
-    std::fs::write(&path, toml_str)?;
-    println!("\n✓ Created .im.toml");
-
-    Ok(())
+    Ok(Some(AiConfig {
+        provider,
+        api_key: Some(api_key),
+        remove_sensitive: Some(remove_sensitive),
+        keywords,
+        describe: Some(describe),
+    }))
 }

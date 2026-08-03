@@ -2,6 +2,12 @@
 name = "image_uploader"
 version = "0.0.0-alpha1"
 edition = "2024"
+description = "CLI and library for uploading image variants (AVIF/WebP) to an S3 bucket"
+license = "MIT"
+repository = "https://github.com/DatumStudioXYZ/image-bucket-manager"
+readme = "../../README.md"
+keywords = ["image", "s3", "upload", "cli", "avif"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 aws-config = "1.6"

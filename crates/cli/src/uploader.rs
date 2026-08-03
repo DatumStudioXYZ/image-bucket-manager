@@ -22,6 +22,11 @@ use std::path::Path;
 /// # Returns
 ///
 /// A `Result` containing an `UploadPayload` with the image hash and details for each uploaded variant.
+///
+/// # Errors
+///
+/// Returns an error if the image cannot be read or decoded, a variant cannot be
+/// encoded, an upload fails, or metadata cannot be written.
 pub async fn upload_image_variants(
     file_path: impl AsRef<Path>,
     s3_client: &impl BucketClient,
@@ -50,12 +55,16 @@ pub async fn upload_image_variants(
     // Build target sizes (always include the original).
     let mut sizes: Vec<(&str, u32, u32)> = Vec::new();
     sizes.push(("original", original_width, original_height));
-    for (label, target_width) in default_sizes.iter() {
+    for (label, target_width) in default_sizes {
         if original_width > *target_width {
-            let target_height = ((original_height as f32)
-                * (*target_width as f32 / original_width as f32))
-                .round() as u32;
-            sizes.push((label, *target_width, target_height));
+            let target_height = (u64::from(original_height) * u64::from(*target_width)
+                + u64::from(original_width) / 2)
+                / u64::from(original_width);
+            sizes.push((
+                label,
+                *target_width,
+                u32::try_from(target_height).unwrap_or(u32::MAX),
+            ));
         }
     }
 
@@ -103,7 +112,7 @@ async fn check_override_policy<T: BucketClient>(
             Ok(())
         }
         OverridePolicy::None => {
-            let json_key = format!("{}.json", base_name);
+            let json_key = format!("{base_name}.json");
             if s3_client.object_exists(&json_key).await? {
                 return Err(Error::Other(format!(
                     "File {} already exists in bucket {} and override is disabled",
@@ -117,6 +126,11 @@ async fn check_override_policy<T: BucketClient>(
 }
 
 /// Delete an image and all its variants from the bucket.
+///
+/// # Errors
+///
+/// Returns an error if the metadata object cannot be retrieved or parsed, or if
+/// any object deletion or metadata update fails.
 pub async fn delete_image(s3_client: &impl BucketClient, base_name: &str) -> Result<()> {
     let json_key = format!("{base_name}.json");
     let metadata = s3_client

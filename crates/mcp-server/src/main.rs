@@ -1,3 +1,5 @@
+#![allow(clippy::multiple_crate_versions)]
+
 mod protocol;
 mod transport;
 
@@ -59,11 +61,11 @@ async fn main() {
         }
     };
     if let Err(err) = result {
-        report_transport_error("transport error", err);
+        report_transport_error("transport error", err.as_ref());
     }
 }
 
-fn report_transport_error(context: &str, err: Box<dyn std::error::Error + Send + Sync>) {
+fn report_transport_error(context: &str, err: &(dyn std::error::Error + Send + Sync)) {
     eprintln!("{context}: {err}");
     std::process::exit(1);
 }
@@ -80,5 +82,5 @@ fn resolve_config_from_dir(dir: &Path) -> image_uploader::ResolvedConfig {
     let env = EnvVars::from_env();
     let file_path = find_in_dir(dir);
     let file = file_path.as_ref().and_then(|p| parse_file(p).ok());
-    resolve_config(cli_overrides, file, &env)
+    resolve_config(&cli_overrides, file.as_ref(), &env)
 }

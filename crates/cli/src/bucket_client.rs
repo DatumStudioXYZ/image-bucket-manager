@@ -6,8 +6,8 @@ use aws_sdk_s3::{
 };
 use std::future::Future;
 
-/// S3Client trait defines the interface for interacting with S3-compatible storage
-pub trait BucketClient {
+/// `S3Client` trait defines the interface for interacting with S3-compatible storage
+pub trait BucketClient: Send + Sync {
     /// Uploads data to the specified key.
     fn upload(&self, key: &str, data: Vec<u8>) -> impl Future<Output = Result<()>> + Send;
     /// Checks if an object exists for the specified key.
@@ -22,7 +22,7 @@ pub trait BucketClient {
     fn bucket(&self) -> &str;
 }
 
-/// AwsS3Client provides an implementation of the S3Client trait using AWS SDK for S3.
+/// `AwsS3Client` provides an implementation of the `S3Client` trait using AWS SDK for S3.
 /// It encapsulates an AWS S3 client and bucket name for interacting with S3-compatible storage.
 pub struct AwsS3Client {
     client: Client,
@@ -39,8 +39,9 @@ impl AwsS3Client {
     ///
     /// # Returns
     ///
-    /// A new AwsS3Client instance configured with the provided client and bucket
-    pub fn new(client: Client, bucket: String) -> Self {
+    /// A new `AwsS3Client` instance configured with the provided client and bucket
+    #[must_use]
+    pub const fn new(client: Client, bucket: String) -> Self {
         Self { client, bucket }
     }
 }
@@ -55,7 +56,7 @@ impl BucketClient for AwsS3Client {
     ///
     /// # Returns
     ///
-    /// Result<()> indicating success or an S3UploaderError on failure
+    /// Result<()> indicating success or an `S3UploaderError` on failure
     async fn upload(&self, key: &str, data: Vec<u8>) -> Result<()> {
         let body = ByteStream::from(data);
         self.client
@@ -76,7 +77,7 @@ impl BucketClient for AwsS3Client {
     ///
     /// # Returns
     ///
-    /// Result<bool> indicating if the object exists, or an S3UploaderError on failure
+    /// Result<bool> indicating if the object exists, or an `S3UploaderError` on failure
     async fn object_exists(&self, key: &str) -> Result<bool> {
         match self
             .client
@@ -106,7 +107,7 @@ impl BucketClient for AwsS3Client {
     /// # Returns
     ///
     /// Result<Option<Vec<u8>>> containing the object's bytes if found,
-    /// None if the object doesn't exist, or an S3UploaderError on failure
+    /// None if the object doesn't exist, or an `S3UploaderError` on failure
     async fn get_object(&self, key: &str) -> Result<Option<Vec<u8>>> {
         match self
             .client
@@ -139,7 +140,7 @@ impl BucketClient for AwsS3Client {
     ///
     /// # Returns
     ///
-    /// Result<()> indicating success or an S3UploaderError on failure
+    /// Result<()> indicating success or an `S3UploaderError` on failure
     async fn delete_object(&self, key: &str) -> Result<()> {
         self.client
             .delete_object()
@@ -170,7 +171,7 @@ impl BucketClient for AwsS3Client {
         Ok(result
             .contents()
             .iter()
-            .filter_map(|obj| obj.key().map(|k| k.to_string()))
+            .filter_map(|obj| obj.key().map(std::string::ToString::to_string))
             .collect())
     }
 
@@ -192,13 +193,17 @@ impl BucketClient for AwsS3Client {
 ///
 /// # Returns
 ///
-/// Result<AwsS3Client> containing the configured client or an S3UploaderError on failure
+/// Result<AwsS3Client> containing the configured client or an `S3UploaderError` on failure
+///
+/// # Errors
+///
+/// Returns an error if the AWS SDK fails to load configuration or create the client.
 pub async fn create_aws_s3_client(s3_config: &BucketConfig) -> Result<AwsS3Client> {
     let mut config_loader = aws_config::defaults(aws_config::BehaviorVersion::latest());
-    if !s3_config.region().is_empty() {
-        config_loader = config_loader.region(Region::new(s3_config.region().to_string()));
-    } else {
+    if s3_config.region().is_empty() {
         config_loader = config_loader.region(Region::new("us-east-1".to_string()));
+    } else {
+        config_loader = config_loader.region(Region::new(s3_config.region().to_string()));
     }
     if let Some(url) = s3_config.endpoint_url()
         && url != "aws"

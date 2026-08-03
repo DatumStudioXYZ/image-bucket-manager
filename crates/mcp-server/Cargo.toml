@@ -2,6 +2,12 @@
 name = "image-bucket-mcp"
 version = "0.0.0-alpha1"
 edition = "2024"
+description = "MCP server exposing an image bucket's catalog, metadata, and wiki-link resolution"
+license = "MIT"
+repository = "https://github.com/DatumStudioXYZ/image-bucket-manager"
+readme = "../../README.md"
+keywords = ["mcp", "image", "s3", "model-context-protocol"]
+categories = ["development-tools"]
 
 [dependencies]
 image_uploader = { path = "../cli" }

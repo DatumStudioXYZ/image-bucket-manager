@@ -2,6 +2,12 @@
 name = "image-bucket-leptos"
 version = "0.0.0-alpha1"
 edition = "2024"
+description = "Leptos components and hooks for rendering images from an image bucket"
+license = "MIT"
+repository = "https://github.com/DatumStudioXYZ/image-bucket-manager"
+readme = "../../README.md"
+keywords = ["leptos", "image", "wasm", "components"]
+categories = ["wasm"]
 
 [dependencies]
 leptos = "0.7"

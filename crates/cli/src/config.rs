@@ -19,24 +19,29 @@ pub struct BucketConfig {
 
 impl BucketConfig {
     /// Returns the bucket name.
+    #[must_use]
     pub fn bucket(&self) -> &str {
         &self.bucket
     }
     /// Returns the region.
+    #[must_use]
     pub fn region(&self) -> &str {
         &self.region
     }
     /// Returns the access key.
+    #[must_use]
     pub fn access_key(&self) -> &str {
         &self.access_key
     }
     /// Returns the secret key.
+    #[must_use]
     pub fn secret_key(&self) -> &str {
         &self.secret_key
     }
     /// Returns the endpoint URL if set.
     /// If the value is `"aws"`, the AWS defaults are used.
-    pub fn endpoint_url(&self) -> Option<&String> {
+    #[must_use]
+    pub const fn endpoint_url(&self) -> Option<&String> {
         self.endpoint_url.as_ref()
     }
 }
@@ -48,15 +53,15 @@ pub struct Set;
 // Implement Default for Unset to satisfy the builder's needs
 impl Default for Unset {
     fn default() -> Self {
-        Unset
+        Self
     }
 }
 
 /// Typestate builder for `BucketConfig`.
 /// Three type parameters track whether the required fields have been set:
 /// - Bucket: whether the bucket is provided
-/// - AccessKey: whether the access key is provided
-/// - SecretKey: whether the secret key is provided
+/// - `AccessKey`: whether the access key is provided
+/// - `SecretKey`: whether the secret key is provided
 #[derive(Default)]
 pub struct S3ConfigBuilder<Bucket, AccessKey, SecretKey> {
     bucket: Option<String>,
@@ -70,7 +75,8 @@ pub struct S3ConfigBuilder<Bucket, AccessKey, SecretKey> {
 
 impl BucketConfig {
     /// Returns a new builder for constructing a `BucketConfig`.
-    pub fn builder() -> S3ConfigBuilder<Unset, Unset, Unset> {
+    #[must_use]
+    pub const fn builder() -> S3ConfigBuilder<Unset, Unset, Unset> {
         S3ConfigBuilder {
             bucket: None,
             region: None,
@@ -158,7 +164,7 @@ impl S3ConfigBuilder<Set, Set, Set> {
             region: self.region.unwrap_or_else(|| "us-east-1".to_string()),
             access_key: self.access_key.expect("Access key is guaranteed to be set"),
             secret_key: self.secret_key.expect("Secret key is guaranteed to be set"),
-            endpoint_url: Some(self.endpoint_url.unwrap_or("aws".to_string())),
+            endpoint_url: Some(self.endpoint_url.unwrap_or_else(|| "aws".to_string())),
         }
     }
 }
@@ -172,15 +178,18 @@ pub struct DefaultSizesBuilder {
 
 impl DefaultSizesBuilder {
     /// Creates a new `DefaultSizesBuilder`.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
     /// Adds a size with the given label and target width.
+    #[must_use]
     pub fn add_size(mut self, label: impl Into<String>, width: u32) -> Self {
         self.sizes.push((label.into(), width));
         self
     }
     /// Builds and returns the vector of default sizes.
+    #[must_use]
     pub fn build(self) -> Vec<(String, u32)> {
         self.sizes
     }
@@ -219,6 +228,7 @@ pub struct EnvVars {
 
 impl EnvVars {
     /// Populate env vars from the process environment.
+    #[must_use]
     pub fn from_env() -> Self {
         Self {
             bucket: std::env::var("IMAGE_BUCKET").ok(),
@@ -262,6 +272,7 @@ pub struct ResolvedConfig {
 
 impl ResolvedConfig {
     /// Convert to a `BucketConfig` for creating an S3 client.
+    #[must_use]
     pub fn to_bucket_config(&self) -> BucketConfig {
         BucketConfig::builder()
             .bucket(&self.bucket)
@@ -275,16 +286,17 @@ impl ResolvedConfig {
 
 /// Merge CLI overrides, file config, and env vars into a single `ResolvedConfig`.
 /// Priority: CLI > file > env > defaults
+#[must_use]
 pub fn resolve_config(
-    cli: CliOverrides,
-    file: Option<FileConfig>,
+    cli: &CliOverrides,
+    file: Option<&FileConfig>,
     env: &EnvVars,
 ) -> ResolvedConfig {
     ResolvedConfig {
         bucket: cli
             .bucket
             .clone()
-            .or_else(|| file.as_ref().and_then(|f| f.bucket.clone()))
+            .or_else(|| file.and_then(|f| f.bucket.clone()))
             .or_else(|| env.bucket.clone())
             .unwrap_or_default(),
         access_key: cli
@@ -300,25 +312,24 @@ pub fn resolve_config(
         region: cli
             .region
             .clone()
-            .or_else(|| file.as_ref().and_then(|f| f.region.clone()))
+            .or_else(|| file.and_then(|f| f.region.clone()))
             .or_else(|| env.region.clone())
             .unwrap_or_else(|| "us-east-1".to_string()),
         endpoint: cli
             .endpoint
             .clone()
-            .or_else(|| file.as_ref().and_then(|f| f.endpoint.clone()))
+            .or_else(|| file.and_then(|f| f.endpoint.clone()))
             .or_else(|| env.endpoint.clone())
             .unwrap_or_else(|| "aws".to_string()),
         working_dir: cli
             .working_dir
             .clone()
             .unwrap_or_else(|| PathBuf::from(".images")),
-        sizes: file
-            .as_ref()
-            .and_then(|f| f.sizes.as_ref())
-            .map(|entries| entries.iter().map(|e| (e.label.clone(), e.width)).collect())
-            .unwrap_or_else(|| vec![("large".to_string(), 1024), ("medium".to_string(), 512)]),
-        ai: file.as_ref().and_then(|f| f.ai.as_ref()).map(|ai| {
+        sizes: file.and_then(|f| f.sizes.as_ref()).map_or_else(
+            || vec![("large".to_string(), 1024), ("medium".to_string(), 512)],
+            |entries| entries.iter().map(|e| (e.label.clone(), e.width)).collect(),
+        ),
+        ai: file.and_then(|f| f.ai.as_ref()).map(|ai| {
             let provider = match ai.provider.as_deref() {
                 Some("gemini") => AiProvider::Gemini,
                 _ => AiProvider::OpenAI,
@@ -403,7 +414,7 @@ mod tests {
             region: Some("env-region".into()),
             endpoint: None,
         };
-        let resolved = resolve_config(cli, None, &env);
+        let resolved = resolve_config(&cli, None, &env);
         assert_eq!(resolved.bucket, "cli-bucket");
         assert_eq!(resolved.access_key, "cli-key");
         assert_eq!(resolved.secret_key, "env-secret");
@@ -428,7 +439,7 @@ mod tests {
             region: Some("env-region".into()),
             endpoint: None,
         };
-        let resolved = resolve_config(cli, file, &env);
+        let resolved = resolve_config(&cli, file.as_ref(), &env);
         assert_eq!(resolved.bucket, "file-bucket");
         assert_eq!(resolved.access_key, "env-key");
         assert_eq!(resolved.region, "file-region");
@@ -438,7 +449,7 @@ mod tests {
     fn test_defaults_when_nothing_set() {
         let cli = CliOverrides::default();
         let env = EnvVars::default();
-        let resolved = resolve_config(cli, None, &env);
+        let resolved = resolve_config(&cli, None, &env);
         assert_eq!(resolved.bucket, "");
         assert_eq!(resolved.access_key, "");
         assert_eq!(resolved.secret_key, "");
@@ -490,7 +501,7 @@ mod tests {
                 describe: Some(true),
             }),
         });
-        let resolved = resolve_config(CliOverrides::default(), file, &EnvVars::default());
+        let resolved = resolve_config(&CliOverrides::default(), file.as_ref(), &EnvVars::default());
         let ai = resolved.ai.expect("ai config should be set");
         assert!(matches!(ai.provider, AiProvider::Gemini));
         assert_eq!(ai.api_key, "ai-key");
@@ -511,7 +522,7 @@ mod tests {
             }]),
             ai: None,
         });
-        let resolved = resolve_config(CliOverrides::default(), file, &EnvVars::default());
+        let resolved = resolve_config(&CliOverrides::default(), file.as_ref(), &EnvVars::default());
         assert_eq!(resolved.sizes, vec![("thumb".to_string(), 150)]);
     }
 }

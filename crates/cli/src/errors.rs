@@ -32,13 +32,13 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::S3Error(e) => write!(f, "S3 error: {e}"),
-            Error::IoError(e) => write!(f, "IO error: {e}"),
-            Error::SerializationError(e) => write!(f, "Serialization error: {e}"),
-            Error::YamlError(e) => write!(f, "YAML error: {e}"),
-            Error::ImageError(e) => write!(f, "Image error: {e}"),
-            Error::ConfigError(e) => write!(f, "Config error: {e}"),
-            Error::Other(e) => write!(f, "Other error: {e}"),
+            Self::S3Error(e) => write!(f, "S3 error: {e}"),
+            Self::IoError(e) => write!(f, "IO error: {e}"),
+            Self::SerializationError(e) => write!(f, "Serialization error: {e}"),
+            Self::YamlError(e) => write!(f, "YAML error: {e}"),
+            Self::ImageError(e) => write!(f, "Image error: {e}"),
+            Self::ConfigError(e) => write!(f, "Config error: {e}"),
+            Self::Other(e) => write!(f, "Other error: {e}"),
         }
     }
 }
@@ -47,49 +47,49 @@ impl StdError for Error {}
 
 impl From<IoError> for Error {
     fn from(e: IoError) -> Self {
-        Error::IoError(e.to_string())
+        Self::IoError(e.to_string())
     }
 }
 
 impl From<ImageError> for Error {
     fn from(e: ImageError) -> Self {
-        Error::ImageError(e.to_string())
+        Self::ImageError(e.to_string())
     }
 }
 
 impl From<SerdeJsonError> for Error {
     fn from(e: SerdeJsonError) -> Self {
-        Error::SerializationError(e.to_string())
+        Self::SerializationError(e.to_string())
     }
 }
 
 impl From<SerdeYamlError> for Error {
     fn from(e: SerdeYamlError) -> Self {
-        Error::YamlError(e.to_string())
+        Self::YamlError(e.to_string())
     }
 }
 
 impl From<aws_sdk_s3::Error> for Error {
     fn from(e: aws_sdk_s3::Error) -> Self {
-        Error::S3Error(Box::new(e))
+        Self::S3Error(Box::new(e))
     }
 }
 
 impl<T: StdError + Send + Sync + 'static> From<SdkError<T, Response>> for Error {
     fn from(e: SdkError<T, Response>) -> Self {
-        Error::S3Error(Box::new(e))
+        Self::S3Error(Box::new(e))
     }
 }
 
 impl From<toml::de::Error> for Error {
     fn from(e: toml::de::Error) -> Self {
-        Error::ConfigError(e.to_string())
+        Self::ConfigError(e.to_string())
     }
 }
 
 impl From<aws_sdk_s3::primitives::ByteStreamError> for Error {
     fn from(e: aws_sdk_s3::primitives::ByteStreamError) -> Self {
-        Error::S3Error(Box::new(e))
+        Self::S3Error(Box::new(e))
     }
 }
 
@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn test_display_error() {
         let err = Error::IoError("test io error".to_string());
-        assert_eq!(format!("{}", err), "IO error: test io error");
+        assert_eq!(format!("{err}"), "IO error: test io error");
     }
 
     #[test]

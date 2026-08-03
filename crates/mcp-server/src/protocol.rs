@@ -156,7 +156,7 @@ pub struct ToolContent {
 
 // ── Handler dispatch ──────────────────────────────────────────────
 
-pub fn handle_request(state: &ServerState, req: JsonRpcRequest) -> JsonRpcResponse {
+pub fn handle_request(state: &ServerState, req: &JsonRpcRequest) -> JsonRpcResponse {
     let id = req.id.clone();
     match req.method.as_str() {
         "initialize" => handle_initialize(id),
@@ -209,9 +209,8 @@ fn list_resources(id: Option<Value>) -> JsonRpcResponse {
 }
 
 fn handle_read_resource(id: Option<Value>, state: &ServerState, params: &Value) -> JsonRpcResponse {
-    let uri = match params.get("uri").and_then(|v| v.as_str()) {
-        Some(u) => u,
-        None => return JsonRpcResponse::invalid_request(id, "Missing uri"),
+    let Some(uri) = params.get("uri").and_then(|v| v.as_str()) else {
+        return JsonRpcResponse::invalid_request(id, "Missing uri");
     };
 
     let result = tokio::task::block_in_place(|| {
@@ -223,7 +222,10 @@ fn handle_read_resource(id: Option<Value>, state: &ServerState, params: &Value) 
         Ok(text) => {
             let contents = ResourceContents {
                 uri: uri.to_string(),
-                mime_type: if uri.ends_with(".yaml") {
+                mime_type: if std::path::Path::new(uri)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml"))
+                {
                     "text/yaml".into()
                 } else {
                     "application/json".into()
@@ -359,9 +361,8 @@ fn handle_tool_call(
     state: &ServerState,
     params: &Value,
 ) -> JsonRpcResponse {
-    let name = match params.get("name").and_then(|v| v.as_str()) {
-        Some(n) => n,
-        None => return JsonRpcResponse::invalid_request(id, "Missing tool name"),
+    let Some(name) = params.get("name").and_then(|v| v.as_str()) else {
+        return JsonRpcResponse::invalid_request(id, "Missing tool name");
     };
     let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
 
@@ -381,173 +382,123 @@ fn handle_tool_call(
 
 async fn call_tool(state: &ServerState, name: &str, args: Value) -> Result<ToolResult, String> {
     match name {
-        "list_images" => {
-            let bytes = state
-                .client
-                .get_object("picture.yml")
-                .await
-                .map_err(|e| e.to_string())?;
-            let records: Vec<serde_json::Value> = match bytes {
-                Some(b) => serde_yaml::from_slice(&b).map_err(|e| e.to_string())?,
-                None => Vec::new(),
+        "list_images" => tool_list_images(state).await,
+        "get_image_info" => tool_get_image_info(state, &args).await,
+        "search_images" => tool_search_images(state, &args).await,
+        "resolve_wiki_link" => tool_resolve_wiki_link(state, &args).await,
+        "download_image" => tool_download_image(state, &args).await,
+        _ => Err(format!("Unknown tool: {name}")),
+    }
+}
+
+async fn tool_list_images(state: &ServerState) -> Result<ToolResult, String> {
+    let bytes = state
+        .client
+        .get_object("picture.yml")
+        .await
+        .map_err(|e| e.to_string())?;
+    let records: Vec<serde_json::Value> = match bytes {
+        Some(b) => serde_yaml::from_slice(&b).map_err(|e| e.to_string())?,
+        None => Vec::new(),
+    };
+    let text = serde_json::to_string_pretty(&records).map_err(|e| e.to_string())?;
+    Ok(ToolResult {
+        content: vec![ToolContent {
+            content_type: "text".into(),
+            text,
+        }],
+        is_error: None,
+    })
+}
+
+async fn tool_get_image_info(state: &ServerState, args: &Value) -> Result<ToolResult, String> {
+    let base_name = args
+        .get("base_name")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing base_name")?;
+    let key = format!("{base_name}.json");
+    let bytes = state
+        .client
+        .get_object(&key)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("No metadata found for '{base_name}'"))?;
+    let payload: UploadPayload = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
+    Ok(ToolResult {
+        content: vec![ToolContent {
+            content_type: "text".into(),
+            text,
+        }],
+        is_error: None,
+    })
+}
+
+async fn tool_search_images(state: &ServerState, args: &Value) -> Result<ToolResult, String> {
+    let query = args
+        .get("query")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing query")?;
+    let query_lower = query.to_lowercase();
+    let bytes = state
+        .client
+        .get_object("picture.yml")
+        .await
+        .map_err(|e| e.to_string())?;
+    let records: Vec<serde_json::Value> = match bytes {
+        Some(b) => serde_yaml::from_slice(&b).map_err(|e| e.to_string())?,
+        None => Vec::new(),
+    };
+    let matched: Vec<_> = records
+        .into_iter()
+        .filter(|r| {
+            r.get("base_name")
+                .and_then(|v| v.as_str())
+                .is_some_and(|n| n.to_lowercase().contains(&query_lower))
+        })
+        .collect();
+    let text = serde_json::to_string_pretty(&matched).map_err(|e| e.to_string())?;
+    Ok(ToolResult {
+        content: vec![ToolContent {
+            content_type: "text".into(),
+            text,
+        }],
+        is_error: None,
+    })
+}
+
+async fn tool_resolve_wiki_link(state: &ServerState, args: &Value) -> Result<ToolResult, String> {
+    let link = args
+        .get("link")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing link")?;
+    let base_name = link
+        .trim_start_matches("[[")
+        .trim_end_matches("]]")
+        .split('|')
+        .next()
+        .unwrap_or(link);
+    let key = format!("{base_name}.json");
+    match state.client.get_object(&key).await {
+        Ok(Some(bytes)) => {
+            let payload: UploadPayload = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let sizes: Vec<String> = {
+                let mut s: Vec<_> = payload.images.iter().map(|i| i.size.clone()).collect();
+                s.sort();
+                s.dedup();
+                s
             };
-            let text = serde_json::to_string_pretty(&records).map_err(|e| e.to_string())?;
-            Ok(ToolResult {
-                content: vec![ToolContent {
-                    content_type: "text".into(),
-                    text,
-                }],
-                is_error: None,
-            })
-        }
-        "get_image_info" => {
-            let base_name = args
-                .get("base_name")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing base_name")?;
-            let key = format!("{base_name}.json");
-            let bytes = state
-                .client
-                .get_object(&key)
-                .await
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| format!("No metadata found for '{base_name}'"))?;
-            let payload: UploadPayload =
-                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
-            Ok(ToolResult {
-                content: vec![ToolContent {
-                    content_type: "text".into(),
-                    text,
-                }],
-                is_error: None,
-            })
-        }
-        "search_images" => {
-            let query = args
-                .get("query")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing query")?;
-            let query_lower = query.to_lowercase();
-            let bytes = state
-                .client
-                .get_object("picture.yml")
-                .await
-                .map_err(|e| e.to_string())?;
-            let records: Vec<serde_json::Value> = match bytes {
-                Some(b) => serde_yaml::from_slice(&b).map_err(|e| e.to_string())?,
-                None => Vec::new(),
-            };
-            let matched: Vec<_> = records
-                .into_iter()
-                .filter(|r| {
-                    r.get("base_name")
-                        .and_then(|v| v.as_str())
-                        .map(|n| n.to_lowercase().contains(&query_lower))
-                        .unwrap_or(false)
-                })
-                .collect();
-            let text = serde_json::to_string_pretty(&matched).map_err(|e| e.to_string())?;
-            Ok(ToolResult {
-                content: vec![ToolContent {
-                    content_type: "text".into(),
-                    text,
-                }],
-                is_error: None,
-            })
-        }
-        "resolve_wiki_link" => {
-            let link = args
-                .get("link")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing link")?;
-            // Parse wiki link syntax
-            let base_name = link
-                .trim_start_matches("[[")
-                .trim_end_matches("]]")
-                .split('|')
-                .next()
-                .unwrap_or(link);
-            let key = format!("{base_name}.json");
-            match state.client.get_object(&key).await {
-                Ok(Some(bytes)) => {
-                    let payload: UploadPayload =
-                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                    let sizes: Vec<String> = {
-                        let mut s: Vec<_> = payload
-                            .images
-                            .iter()
-                            .map(|i| i.size.clone())
-                            .collect();
-                        s.sort();
-                        s.dedup();
-                        s
-                    };
-                    let formats: Vec<String> = {
-                        let mut f: Vec<_> = payload
-                            .images
-                            .iter()
-                            .map(|i| i.format.clone())
-                            .collect();
-                        f.sort();
-                        f.dedup();
-                        f
-                    };
-                    let text = serde_json::to_string_pretty(&serde_json::json!({
-                        "base_name": base_name,
-                        "available_sizes": sizes,
-                        "available_formats": formats,
-                        "variants": payload.images,
-                    }))
-                    .map_err(|e| e.to_string())?;
-                    Ok(ToolResult {
-                        content: vec![ToolContent {
-                            content_type: "text".into(),
-                            text,
-                        }],
-                        is_error: None,
-                    })
-                }
-                Ok(None) => Ok(ToolResult {
-                    content: vec![ToolContent {
-                        content_type: "text".into(),
-                        text: format!("No image found for '{}'", base_name),
-                    }],
-                    is_error: Some(true),
-                }),
-                Err(e) => Err(e.to_string()),
-            }
-        }
-        "download_image" => {
-            let base_name = args
-                .get("base_name")
-                .and_then(|v| v.as_str())
-                .ok_or("Missing base_name")?;
-            let size = args
-                .get("size")
-                .and_then(|v| v.as_str())
-                .unwrap_or("original");
-            let format = args
-                .get("format")
-                .and_then(|v| v.as_str())
-                .unwrap_or("webp");
-            let key = format!("{base_name}-{size}.{format}");
-            let data = state
-                .client
-                .get_object(&key)
-                .await
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| format!("No image found for '{base_name}-{size}.{format}'"))?;
-            let b64 = base64_encode(&data);
-            let mime = if format == "avif" {
-                "image/avif"
-            } else {
-                "image/webp"
+            let formats: Vec<String> = {
+                let mut f: Vec<_> = payload.images.iter().map(|i| i.format.clone()).collect();
+                f.sort();
+                f.dedup();
+                f
             };
             let text = serde_json::to_string_pretty(&serde_json::json!({
-                "data": b64,
-                "mime_type": mime,
-                "key": key,
+                "base_name": base_name,
+                "available_sizes": sizes,
+                "available_formats": formats,
+                "variants": payload.images,
             }))
             .map_err(|e| e.to_string())?;
             Ok(ToolResult {
@@ -558,17 +509,61 @@ async fn call_tool(state: &ServerState, name: &str, args: Value) -> Result<ToolR
                 is_error: None,
             })
         }
-        _ => Err(format!("Unknown tool: {name}")),
+        Ok(None) => Ok(ToolResult {
+            content: vec![ToolContent {
+                content_type: "text".into(),
+                text: format!("No image found for '{base_name}'"),
+            }],
+            is_error: Some(true),
+        }),
+        Err(e) => Err(e.to_string()),
     }
+}
+
+async fn tool_download_image(state: &ServerState, args: &Value) -> Result<ToolResult, String> {
+    let base_name = args
+        .get("base_name")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing base_name")?;
+    let size = args
+        .get("size")
+        .and_then(|v| v.as_str())
+        .unwrap_or("original");
+    let format = args
+        .get("format")
+        .and_then(|v| v.as_str())
+        .unwrap_or("webp");
+    let key = format!("{base_name}-{size}.{format}");
+    let data = state
+        .client
+        .get_object(&key)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("No image found for '{base_name}-{size}.{format}'"))?;
+    let b64 = base64_encode(&data);
+    let mime = if format == "avif" { "image/avif" } else { "image/webp" };
+    let text = serde_json::to_string_pretty(&serde_json::json!({
+        "data": b64,
+        "mime_type": mime,
+        "key": key,
+    }))
+    .map_err(|e| e.to_string())?;
+    Ok(ToolResult {
+        content: vec![ToolContent {
+            content_type: "text".into(),
+            text,
+        }],
+        is_error: None,
+    })
 }
 
 fn base64_encode(data: &[u8]) -> String {
     const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut result = String::with_capacity(data.len() * 4 / 3 + 4);
     for chunk in data.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(chunk.get(1).copied().unwrap_or(0));
+        let b2 = u32::from(chunk.get(2).copied().unwrap_or(0));
         let triple = (b0 << 16) | (b1 << 8) | b2;
         result.push(CHARS[((triple >> 18) & 0x3F) as usize] as char);
         result.push(CHARS[((triple >> 12) & 0x3F) as usize] as char);

@@ -19,10 +19,17 @@ pub struct ImageEntry {
 }
 
 impl ImageFolder {
-    pub fn new(root: PathBuf) -> Self {
-        ImageFolder { root }
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
+        Self { root }
     }
 
+    /// Ensure the root, processed, and failed directories exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any path exists but is not a directory, or if a
+    /// directory cannot be created.
     pub fn ensure_dirs(&self) -> Result<()> {
         for dir in [
             &self.root,
@@ -40,6 +47,11 @@ impl ImageFolder {
         Ok(())
     }
 
+    /// Scan the folder for image files, skipping hidden files and subdirectories.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the root directory cannot be read.
     pub fn scan(&self) -> Result<Vec<PathBuf>> {
         let mut files = Vec::new();
         for entry in std::fs::read_dir(&self.root)? {
@@ -62,6 +74,12 @@ impl ImageFolder {
         Ok(files)
     }
 
+    /// Scan the folder and return image entries with size and extension details.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the directory cannot be read or file metadata cannot
+    /// be retrieved.
     pub fn scan_with_details(&self) -> Result<Vec<ImageEntry>> {
         let mut entries = Vec::new();
         for path in self.scan()? {
@@ -79,12 +97,23 @@ impl ImageFolder {
         Ok(entries)
     }
 
+    /// Move a file into the processed directory with a timestamped name.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be renamed.
     pub fn move_to_processed(&self, path: &Path) -> Result<PathBuf> {
         let dest = timestamped_dest(path, &self.root.join(PROCESSED_DIR));
         std::fs::rename(path, &dest)?;
         Ok(dest)
     }
 
+    /// Move a file into the failed directory, writing an error sidecar file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be renamed or the error sidecar
+    /// cannot be written.
     pub fn move_to_failed(&self, path: &Path, error: &str) -> Result<PathBuf> {
         let dest = timestamped_dest(path, &self.root.join(FAILED_DIR));
         std::fs::rename(path, &dest)?;
@@ -94,6 +123,7 @@ impl ImageFolder {
     }
 }
 
+#[must_use]
 pub fn is_image_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -114,11 +144,10 @@ fn timestamp_suffix() -> String {
     let second = day_secs % 60;
 
     // Civil date from days since epoch (algorithm by Howard Hinnant)
-    let z = days as i64;
-    let era = z.div_euclid(146097);
-    let doe = (z - era * 146097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe as i64 + era * 400;
+    let era = days / 146_097;
+    let doe = days - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
@@ -204,8 +233,10 @@ mod tests {
         folder.ensure_dirs().expect("failed to ensure dirs");
 
         // Place files in processed/ and failed/ subdirs
-        std::fs::write(root.join(PROCESSED_DIR).join("done.jpg"), "data").expect("failed to write test file");
-        std::fs::write(root.join(FAILED_DIR).join("bad.jpg"), "data").expect("failed to write test file");
+        std::fs::write(root.join(PROCESSED_DIR).join("done.jpg"), "data")
+            .expect("failed to write test file");
+        std::fs::write(root.join(FAILED_DIR).join("bad.jpg"), "data")
+            .expect("failed to write test file");
 
         // Place a file in root
         std::fs::write(root.join("root.jpg"), "data").expect("failed to write test file");
@@ -219,7 +250,7 @@ mod tests {
     fn test_scan_empty_folder() {
         let dir = tempdir().expect("failed to create temp dir");
         let root = dir.path().join(DEFAULT_DIR);
-        let folder = ImageFolder::new(root.clone());
+        let folder = ImageFolder::new(root);
         folder.ensure_dirs().expect("failed to ensure dirs");
 
         let files = folder.scan().expect("failed to scan folder");
@@ -236,12 +267,20 @@ mod tests {
         let src = root.join("test.jpg");
         std::fs::write(&src, "data").expect("failed to write test file");
 
-        let dest = folder.move_to_processed(&src).expect("failed to move file to processed");
+        let dest = folder
+            .move_to_processed(&src)
+            .expect("failed to move file to processed");
         assert!(!src.exists());
         assert!(dest.exists());
-        assert!(dest.parent().expect("dest should have a parent").ends_with(PROCESSED_DIR));
+        assert!(dest
+            .parent()
+            .expect("dest should have a parent")
+            .ends_with(PROCESSED_DIR));
         // Verify timestamp suffix was appended
-        let file_name = dest.file_name().expect("file name should exist").to_string_lossy();
+        let file_name = dest
+            .file_name()
+            .expect("file name should exist")
+            .to_string_lossy();
         assert!(file_name.starts_with("test_"));
         assert!(file_name.ends_with(".jpg"));
         assert!(file_name.len() > "test_.jpg".len());
@@ -257,15 +296,21 @@ mod tests {
         let src = root.join("test.jpg");
         std::fs::write(&src, "data").expect("failed to write test file");
 
-        let dest = folder.move_to_failed(&src, "some error").expect("failed to move file to failed");
+        let dest = folder
+            .move_to_failed(&src, "some error")
+            .expect("failed to move file to failed");
         assert!(!src.exists());
         assert!(dest.exists());
-        assert!(dest.parent().expect("dest should have a parent").ends_with(FAILED_DIR));
+        assert!(dest
+            .parent()
+            .expect("dest should have a parent")
+            .ends_with(FAILED_DIR));
 
         // Verify error sidecar file
         let error_path = dest.with_extension("error");
         assert!(error_path.exists());
-        let error_content = std::fs::read_to_string(error_path).expect("failed to read error sidecar");
+        let error_content =
+            std::fs::read_to_string(error_path).expect("failed to read error sidecar");
         assert_eq!(error_content, "some error");
     }
 
@@ -298,7 +343,9 @@ mod tests {
 
         std::fs::write(root.join("test.jpg"), "hello world").expect("failed to write test file");
 
-        let entries = folder.scan_with_details().expect("failed to scan folder with details");
+        let entries = folder
+            .scan_with_details()
+            .expect("failed to scan folder with details");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, root.join("test.jpg"));
         assert_eq!(entries[0].size, 11);

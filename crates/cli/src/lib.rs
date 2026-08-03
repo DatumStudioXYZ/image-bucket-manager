@@ -10,6 +10,8 @@
 //! - [`run_batch`]: Batch upload all images from a directory using [`ImageFolder`].
 //! - [`Error`] and [`Result`]: Error type and result alias.
 
+#![allow(clippy::multiple_crate_versions)]
+
 mod bucket_client;
 pub mod cli;
 mod config;
@@ -46,6 +48,10 @@ pub use uploader::{delete_image, upload_image_variants};
     since = "0.0.0-alpha1",
     note = "Use run_batch or ImageFolder + upload_image_variants directly"
 )]
+///
+/// # Errors
+///
+/// Returns an error if the directory cannot be read or an upload fails.
 pub async fn process_directory(path: impl AsRef<Path>, config: &BucketConfig) -> Result<()> {
     let entries = std::fs::read_dir(path)?;
 
@@ -71,6 +77,10 @@ pub async fn process_directory(path: impl AsRef<Path>, config: &BucketConfig) ->
 
 /// Scan a directory and upload all image files using `ImageFolder`.
 /// Returns `(uploaded_count, failed_count)`.
+///
+/// # Errors
+///
+/// Returns an error if the directory cannot be created or scanned.
 pub async fn run_batch(
     dir: impl AsRef<Path>,
     client: &impl BucketClient,

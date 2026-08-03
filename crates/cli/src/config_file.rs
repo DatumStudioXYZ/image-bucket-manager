@@ -35,6 +35,7 @@ pub struct AiConfig {
     pub describe: Option<bool>,
 }
 
+#[must_use]
 pub fn find_in_dir(dir: &Path) -> Option<PathBuf> {
     let candidate = dir.join(".im.toml");
     if candidate.is_file() {
@@ -44,6 +45,12 @@ pub fn find_in_dir(dir: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Parse an `.im.toml` config file into a `FileConfig`.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read or is not valid TOML matching the
+/// `FileConfig` schema.
 pub fn parse_file(path: &Path) -> crate::errors::Result<FileConfig> {
     let contents = std::fs::read_to_string(path)?;
     let config: FileConfig = toml::from_str(&contents)?;
@@ -72,7 +79,10 @@ mod tests {
         let config: FileConfig = toml::from_str(toml_str).expect("failed to parse test toml");
         assert_eq!(config.bucket.expect("bucket should be set"), "my-bucket");
         assert_eq!(config.region.expect("region should be set"), "us-west-2");
-        assert_eq!(config.endpoint.expect("endpoint should be set"), "https://custom.com");
+        assert_eq!(
+            config.endpoint.expect("endpoint should be set"),
+            "https://custom.com"
+        );
         let sizes = config.sizes.expect("sizes should be set");
         assert_eq!(sizes.len(), 2);
         assert_eq!(sizes[0].label, "large");
@@ -96,7 +106,10 @@ mod tests {
         assert_eq!(ai.provider.expect("provider should be set"), "gemini");
         assert_eq!(ai.api_key.expect("api key should be set"), "test-key");
         assert!(ai.remove_sensitive.expect("remove_sensitive should be set"));
-        assert_eq!(ai.keywords.expect("keywords should be set"), vec!["Smith", "Jane"]);
+        assert_eq!(
+            ai.keywords.expect("keywords should be set"),
+            vec!["Smith", "Jane"]
+        );
         assert!(ai.describe.expect("describe should be set"));
     }
 
