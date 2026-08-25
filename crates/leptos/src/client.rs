@@ -52,10 +52,7 @@ impl ImageClient {
     #[allow(clippy::future_not_send)]
     pub async fn metadata(&self, base_name: &str) -> Result<ImageMetadata, String> {
         let url = format!("{}/{}.json", self.base_url, base_name);
-        let resp = Request::get(&url)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+        let resp = Request::get(&url).send().await.map_err(|e| e.to_string())?;
         resp.json::<ImageMetadata>()
             .await
             .map_err(|e| e.to_string())
@@ -69,10 +66,7 @@ impl ImageClient {
     #[allow(clippy::future_not_send)]
     pub async fn catalog(&self) -> Result<Vec<CatalogEntry>, String> {
         let url = format!("{}/picture.yml", self.base_url);
-        let resp = Request::get(&url)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+        let resp = Request::get(&url).send().await.map_err(|e| e.to_string())?;
         let text = resp.text().await.map_err(|e| e.to_string())?;
         serde_yaml::from_str(&text).map_err(|e| e.to_string())
     }

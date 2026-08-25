@@ -6,22 +6,68 @@ use crate::bucket_client::BucketClient;
 use crate::errors::Result;
 
 pub const TEXT_EXTENSIONS: &[&str] = &[
-    "md", "txt", "html", "htm", "xml", "json", "yaml", "yml", "toml", "rst", "adoc",
-    "asciidoc", "org", "wiki", "tex", "rs", "py", "js", "ts", "jsx", "tsx", "svelte",
-    "css", "scss", "less", "sh", "bash", "zsh", "fish", "cfg", "conf", "ini", "env",
-    "gitignore", "dockerfile", "Makefile", "cmake", "gradle",
+    "md",
+    "txt",
+    "html",
+    "htm",
+    "xml",
+    "json",
+    "yaml",
+    "yml",
+    "toml",
+    "rst",
+    "adoc",
+    "asciidoc",
+    "org",
+    "wiki",
+    "tex",
+    "rs",
+    "py",
+    "js",
+    "ts",
+    "jsx",
+    "tsx",
+    "svelte",
+    "css",
+    "scss",
+    "less",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "cfg",
+    "conf",
+    "ini",
+    "env",
+    "gitignore",
+    "dockerfile",
+    "Makefile",
+    "cmake",
+    "gradle",
 ];
 
 pub const BINARY_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "tiff", "ico", "svg", "woff",
-    "woff2", "ttf", "eot", "otf", "pdf", "doc", "docx", "xls", "xlsx", "zip", "tar",
-    "gz", "bz2", "xz", "zst", "7z", "rar", "exe", "dll", "so", "dylib", "wasm",
-    "o", "bin", "dat", "db", "sqlite", "parquet", "pickle", "npy", "npz",
+    "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "tiff", "ico", "svg", "woff", "woff2",
+    "ttf", "eot", "otf", "pdf", "doc", "docx", "xls", "xlsx", "zip", "tar", "gz", "bz2", "xz",
+    "zst", "7z", "rar", "exe", "dll", "so", "dylib", "wasm", "o", "bin", "dat", "db", "sqlite",
+    "parquet", "pickle", "npy", "npz",
 ];
 
 const SKIP_DIRS: &[&str] = &[
-    ".git", ".svn", ".hg", "node_modules", "target", "dist", "build", ".next", ".cache",
-    "__pycache__", "vendor", ".venv", "venv", ".opencode",
+    ".git",
+    ".svn",
+    ".hg",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    ".next",
+    ".cache",
+    "__pycache__",
+    "vendor",
+    ".venv",
+    "venv",
+    ".opencode",
 ];
 
 /// A parsed wiki link: `[[base_name]]`, `[[base_name|size]]`, or `[[base_name|size|format]]`.
@@ -34,8 +80,9 @@ pub struct WikiLink {
 
 /// Parse wiki links from text content.
 pub fn parse_wiki_links(text: &str) -> Vec<WikiLink> {
-    let re = Regex::new(r"\[\[([a-zA-Z0-9_\-./]+)(?:\|([a-zA-Z0-9_\-]+))?(?:\|([a-zA-Z0-9_\-]+))?\]\]")
-        .expect("valid wiki-link regex");
+    let re =
+        Regex::new(r"\[\[([a-zA-Z0-9_\-./]+)(?:\|([a-zA-Z0-9_\-]+))?(?:\|([a-zA-Z0-9_\-]+))?\]\]")
+            .expect("valid wiki-link regex");
     re.captures_iter(text)
         .map(|cap| WikiLink {
             base_name: cap[1].to_string(),
@@ -140,7 +187,8 @@ pub async fn download_wiki_images(
     };
 
     // Collect all unique wiki links
-    let mut links_map: std::collections::BTreeMap<String, WikiLink> = std::collections::BTreeMap::new();
+    let mut links_map: std::collections::BTreeMap<String, WikiLink> =
+        std::collections::BTreeMap::new();
     for file in &files {
         let Ok(content) = std::fs::read_to_string(file) else {
             continue;
@@ -179,7 +227,9 @@ pub async fn download_wiki_images(
         match client.get_object(&remote_key).await {
             Ok(Some(data)) => {
                 if let Err(e) = std::fs::write(&cache_path, &data) {
-                    summary.errors.push(format!("{base_name}: write error: {e}"));
+                    summary
+                        .errors
+                        .push(format!("{base_name}: write error: {e}"));
                 } else {
                     summary.downloaded += 1;
                 }
@@ -190,7 +240,9 @@ pub async fn download_wiki_images(
                 match client.get_object(&fallback_key).await {
                     Ok(Some(data)) => {
                         if let Err(e) = std::fs::write(&cache_path, &data) {
-                            summary.errors.push(format!("{base_name}: write error: {e}"));
+                            summary
+                                .errors
+                                .push(format!("{base_name}: write error: {e}"));
                         } else {
                             summary.downloaded += 1;
                         }
@@ -310,7 +362,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("failed to create temp dir");
         let md = dir.path().join("doc.md");
         std::fs::write(&md, "content").expect("failed to write test file");
-        let files = collect_text_files(std::slice::from_ref(&md)).expect("failed to collect text files");
+        let files =
+            collect_text_files(std::slice::from_ref(&md)).expect("failed to collect text files");
         assert_eq!(files, vec![md]);
     }
 
@@ -319,8 +372,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("failed to create temp dir");
         std::fs::write(dir.path().join("a.md"), "a").expect("failed to write test file");
         std::fs::create_dir(dir.path().join("sub")).expect("failed to create test dir");
-        std::fs::write(dir.path().join("sub").join("b.txt"), "b").expect("failed to write test file");
-        let files = collect_text_files(&[dir.path().to_path_buf()]).expect("failed to collect text files");
+        std::fs::write(dir.path().join("sub").join("b.txt"), "b")
+            .expect("failed to write test file");
+        let files =
+            collect_text_files(&[dir.path().to_path_buf()]).expect("failed to collect text files");
         assert_eq!(files.len(), 2);
     }
 
@@ -328,9 +383,11 @@ mod tests {
     fn test_collect_text_files_skips_hidden_and_binary() {
         let dir = tempfile::tempdir().expect("failed to create temp dir");
         std::fs::write(dir.path().join(".hidden.md"), "secret").expect("failed to write test file");
-        std::fs::write(dir.path().join("image.png"), "not-real-png").expect("failed to write test file");
+        std::fs::write(dir.path().join("image.png"), "not-real-png")
+            .expect("failed to write test file");
         std::fs::write(dir.path().join("doc.md"), "visible").expect("failed to write test file");
-        let files = collect_text_files(&[dir.path().to_path_buf()]).expect("failed to collect text files");
+        let files =
+            collect_text_files(&[dir.path().to_path_buf()]).expect("failed to collect text files");
         assert_eq!(files.len(), 1);
         assert!(files[0].ends_with("doc.md"));
     }
@@ -338,10 +395,13 @@ mod tests {
     #[test]
     fn test_collect_text_files_skips_node_modules() {
         let dir = tempfile::tempdir().expect("failed to create temp dir");
-        std::fs::create_dir_all(dir.path().join("node_modules")).expect("failed to create test dir");
-        std::fs::write(dir.path().join("node_modules").join("pkg.md"), "nope").expect("failed to write test file");
+        std::fs::create_dir_all(dir.path().join("node_modules"))
+            .expect("failed to create test dir");
+        std::fs::write(dir.path().join("node_modules").join("pkg.md"), "nope")
+            .expect("failed to write test file");
         std::fs::write(dir.path().join("root.md"), "yes").expect("failed to write test file");
-        let files = collect_text_files(&[dir.path().to_path_buf()]).expect("failed to collect text files");
+        let files =
+            collect_text_files(&[dir.path().to_path_buf()]).expect("failed to collect text files");
         assert_eq!(files.len(), 1);
         assert!(files[0].ends_with("root.md"));
     }

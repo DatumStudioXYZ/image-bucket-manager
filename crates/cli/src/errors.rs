@@ -1,5 +1,6 @@
 use aws_smithy_runtime_api::client::result::SdkError;
 use aws_smithy_runtime_api::http::Response;
+use aws_smithy_types::error::display::DisplayErrorContext;
 use image::error::ImageError;
 use serde_json::Error as SerdeJsonError;
 use serde_yaml::Error as SerdeYamlError;
@@ -14,7 +15,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 pub enum Error {
     /// An error occurred when interacting with S3.
-    S3Error(Box<dyn StdError + Send + Sync>),
+    S3Error(String),
     /// An IO error occurred.
     IoError(String),
     /// An error occurred during JSON serialization/deserialization.
@@ -71,13 +72,13 @@ impl From<SerdeYamlError> for Error {
 
 impl From<aws_sdk_s3::Error> for Error {
     fn from(e: aws_sdk_s3::Error) -> Self {
-        Self::S3Error(Box::new(e))
+        Self::S3Error(DisplayErrorContext(e).to_string())
     }
 }
 
 impl<T: StdError + Send + Sync + 'static> From<SdkError<T, Response>> for Error {
     fn from(e: SdkError<T, Response>) -> Self {
-        Self::S3Error(Box::new(e))
+        Self::S3Error(DisplayErrorContext(e).to_string())
     }
 }
 
@@ -89,7 +90,7 @@ impl From<toml::de::Error> for Error {
 
 impl From<aws_sdk_s3::primitives::ByteStreamError> for Error {
     fn from(e: aws_sdk_s3::primitives::ByteStreamError) -> Self {
-        Self::S3Error(Box::new(e))
+        Self::S3Error(DisplayErrorContext(e).to_string())
     }
 }
 

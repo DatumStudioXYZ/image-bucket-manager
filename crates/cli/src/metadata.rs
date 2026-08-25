@@ -1,5 +1,5 @@
 use crate::bucket_client::BucketClient;
-use crate::errors::Result;
+use crate::errors::{Error, Result};
 use crate::image::UploadPayload;
 use serde::{Deserialize, Serialize};
 
@@ -26,12 +26,18 @@ where
     T: BucketClient,
 {
     let picture_key = "picture.yml";
+    println!("  picture.yml: checking existing catalog");
 
     // Fetch existing records
     let mut records: Vec<PictureRecord> =
-        if let Some(bytes) = s3_client.get_object(picture_key).await? {
-            serde_yaml::from_slice(&bytes)?
+        if let Some(bytes) = s3_client.get_object(picture_key).await.map_err(|e| {
+            Error::Other(format!("picture.yml: failed to read existing catalog: {e}"))
+        })? {
+            println!("  picture.yml: found existing catalog, parsing");
+            serde_yaml::from_slice(&bytes)
+                .map_err(|e| Error::Other(format!("picture.yml: failed to parse catalog: {e}")))?
         } else {
+            println!("  picture.yml: catalog not found, creating a new one");
             Vec::new()
         };
 
@@ -45,9 +51,19 @@ where
     });
 
     // Serialize and upload
-    let yaml_str = serde_yaml::to_string(&records)?;
+    let yaml_str = serde_yaml::to_string(&records)
+        .map_err(|e| Error::Other(format!("picture.yml: failed to serialize catalog: {e}")))?;
     let yaml_payload = yaml_str.into_bytes();
-    s3_client.upload(picture_key, yaml_payload).await
+    println!(
+        "  picture.yml: uploading catalog ({} records)",
+        records.len()
+    );
+    s3_client
+        .upload(picture_key, yaml_payload)
+        .await
+        .map_err(|e| Error::Other(format!("picture.yml: failed to upload catalog: {e}")))?;
+    println!("  picture.yml: upload complete");
+    Ok(())
 }
 
 /// Remove a record from picture.yml by `base_name`
@@ -55,7 +71,10 @@ where
 /// # Errors
 ///
 /// Returns an error if `picture.yml` cannot be fetched, parsed, or uploaded.
-pub async fn remove_from_picture_yaml(s3_client: &impl BucketClient, base_name: &str) -> Result<()> {
+pub async fn remove_from_picture_yaml(
+    s3_client: &impl BucketClient,
+    base_name: &str,
+) -> Result<()> {
     let picture_key = "picture.yml";
     let mut records: Vec<PictureRecord> =
         if let Some(bytes) = s3_client.get_object(picture_key).await? {

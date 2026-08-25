@@ -19,29 +19,29 @@ mod config_file;
 mod errors;
 mod extract;
 mod folder;
-mod init;
 mod hash_utils;
 mod image;
 mod image_processor;
+mod init;
 mod metadata;
 mod uploader;
 
-pub use bucket_client::{create_aws_s3_client, AwsS3Client, BucketClient};
+pub use bucket_client::{AwsS3Client, BucketClient, create_aws_s3_client};
 pub use cli::{Cli, Commands};
-pub use init::run_init;
 pub use config::{
     AiProvider, AiSettings, BucketConfig, CliOverrides, DefaultSizesBuilder, EnvVars,
     OverridePolicy, ResolvedConfig, resolve_config,
 };
-pub use config_file::{find_in_dir, parse_file, AiConfig, FileConfig, SizeEntry};
-pub use folder::{
-    is_image_file, ImageEntry, ImageFolder, DEFAULT_DIR, FAILED_DIR, IMAGE_EXTENSIONS,
-    PROCESSED_DIR,
-};
+pub use config_file::{AiConfig, FileConfig, SizeEntry, find_in_dir, parse_file};
 pub use errors::{Error, Result};
+pub use folder::{
+    DEFAULT_DIR, FAILED_DIR, IMAGE_EXTENSIONS, ImageEntry, ImageFolder, PROCESSED_DIR,
+    is_image_file,
+};
 pub use image::{ImageDetail, UploadPayload};
-pub use std::path::{Path, PathBuf};
+pub use init::run_init;
 pub use metadata::remove_from_picture_yaml;
+pub use std::path::{Path, PathBuf};
 pub use uploader::{delete_image, upload_image_variants};
 
 #[deprecated(

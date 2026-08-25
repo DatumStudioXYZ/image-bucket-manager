@@ -12,6 +12,7 @@ pub struct ImageFolder {
     pub root: PathBuf,
 }
 
+#[derive(Debug, Clone)]
 pub struct ImageEntry {
     pub path: PathBuf,
     pub size: u64,
@@ -272,10 +273,11 @@ mod tests {
             .expect("failed to move file to processed");
         assert!(!src.exists());
         assert!(dest.exists());
-        assert!(dest
-            .parent()
-            .expect("dest should have a parent")
-            .ends_with(PROCESSED_DIR));
+        assert!(
+            dest.parent()
+                .expect("dest should have a parent")
+                .ends_with(PROCESSED_DIR)
+        );
         // Verify timestamp suffix was appended
         let file_name = dest
             .file_name()
@@ -301,10 +303,11 @@ mod tests {
             .expect("failed to move file to failed");
         assert!(!src.exists());
         assert!(dest.exists());
-        assert!(dest
-            .parent()
-            .expect("dest should have a parent")
-            .ends_with(FAILED_DIR));
+        assert!(
+            dest.parent()
+                .expect("dest should have a parent")
+                .ends_with(FAILED_DIR)
+        );
 
         // Verify error sidecar file
         let error_path = dest.with_extension("error");

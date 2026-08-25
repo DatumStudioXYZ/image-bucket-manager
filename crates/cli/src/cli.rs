@@ -1,19 +1,29 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use notify::RecursiveMode;
 use notify_debouncer_mini::new_debouncer;
+use tokio::task::JoinSet;
 
-use crate::{
-    create_aws_s3_client, delete_image, find_in_dir, is_image_file, parse_file, resolve_config,
-    run_init, upload_image_variants, BucketClient, BucketConfig, CliOverrides, EnvVars,
-    ImageFolder, OverridePolicy, ResolvedConfig,
-};
 use crate::errors::{Error, Result};
 use crate::extract;
+use crate::{
+    BucketClient, BucketConfig, CliOverrides, EnvVars, ImageFolder, OverridePolicy, ResolvedConfig,
+    create_aws_s3_client, delete_image, find_in_dir, is_image_file, parse_file, resolve_config,
+    run_init, upload_image_variants,
+};
 
 #[derive(Parser)]
-#[command(name = "im", about = "Upload and manage images in S3-compatible buckets")]
+#[command(
+    name = "im",
+    about = "Upload and manage images in S3-compatible buckets"
+)]
 pub struct Cli {
     #[arg(long = "bucket", env = "IMAGE_BUCKET")]
     pub bucket: Option<String>,
@@ -126,11 +136,42 @@ pub async fn dispatch(cli: &Cli) -> Result<()> {
         Commands::DryRun { dir } => run_dry_run(cli, dir),
         Commands::Run { dir } => run_run(cli, dir).await,
         Commands::Watch { dir } => run_watch(cli, dir).await,
-        Commands::Extract { paths, size, format, output } => {
+        Commands::Extract {
+            paths,
+            size,
+            format,
+            output,
+        } => {
             let config = build_bucket_config(cli);
             run_extract(paths, size, format, output, &config).await
         }
     }
+}
+
+async fn with_spinner<T, F>(message: impl Into<String>, operation: F) -> T
+where
+    F: Future<Output = T>,
+{
+    let message = message.into();
+    let running = Arc::new(AtomicBool::new(true));
+    let spinner_running = Arc::clone(&running);
+    let spinner = tokio::spawn(async move {
+        let frames = ['|', '/', '-', '\\'];
+        let mut frame = 0;
+        while spinner_running.load(Ordering::Relaxed) {
+            print!("\r{} {}", frames[frame], message);
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            frame = (frame + 1) % frames.len();
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+    });
+
+    let result = operation.await;
+    running.store(false, Ordering::Relaxed);
+    let _ = spinner.await;
+    print!("\r\x1b[2K");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    result
 }
 
 fn build_bucket_config(cli: &Cli) -> BucketConfig {
@@ -340,7 +381,11 @@ fn run_dry_run(cli: &Cli, dir: &Path) -> Result<()> {
     }
 
     println!();
-    println!("Total: {} files, {}", entries.len(), format_size(total_bytes));
+    println!(
+        "Total: {} files, {}",
+        entries.len(),
+        format_size(total_bytes)
+    );
 
     Ok(())
 }
@@ -348,7 +393,8 @@ fn run_dry_run(cli: &Cli, dir: &Path) -> Result<()> {
 async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
     let resolved = resolve_config_from_cli(cli, dir);
     let bucket_config = resolved.to_bucket_config();
-    let client = create_aws_s3_client(&bucket_config).await?;
+    println!("Connecting to {}...", resolved.endpoint);
+    let client = with_spinner("Connecting to bucket", create_aws_s3_client(&bucket_config)).await?;
 
     let folder = ImageFolder::new(dir.to_path_buf());
     folder.ensure_dirs()?;
@@ -360,25 +406,93 @@ async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
         return Ok(());
     }
 
-    let sizes: Vec<(&str, u32)> = resolved
-        .sizes
-        .iter()
-        .map(|(l, w)| (l.as_str(), *w))
-        .collect();
+    let sizes = resolved.sizes.clone();
+
+    let total = entries.len();
+    let client = Arc::new(client);
+    let mut jobs = JoinSet::new();
+    let mut next_index = 0;
+    let worker_count = 2.min(total);
+    let completed = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let batch_spinner_running = Arc::new(AtomicBool::new(true));
+    let spinner_running = Arc::clone(&batch_spinner_running);
+    let spinner_completed = Arc::clone(&completed);
+    let batch_spinner = tokio::spawn(async move {
+        let frames = ['|', '/', '-', '\\'];
+        let mut frame = 0;
+        while spinner_running.load(Ordering::Relaxed) {
+            print!(
+                "\r{} Uploading batch ({}/{} complete)",
+                frames[frame],
+                spinner_completed.load(Ordering::Relaxed),
+                total
+            );
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            frame = (frame + 1) % frames.len();
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+    });
+
+    for _ in 0..worker_count {
+        let entry = entries[next_index].clone();
+        let client = Arc::clone(&client);
+        let sizes = sizes.clone();
+        jobs.spawn(async move {
+            let file_name = entry
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            println!("Uploading {file_name}...");
+            let sizes_ref: Vec<(&str, u32)> = sizes
+                .iter()
+                .map(|(label, width)| (label.as_str(), *width))
+                .collect();
+            let result = upload_image_variants(
+                &entry.path,
+                client.as_ref(),
+                &sizes_ref,
+                Some(OverridePolicy::Existing),
+            )
+            .await;
+            (entry, file_name, result)
+        });
+        next_index += 1;
+    }
 
     let mut uploaded = 0u32;
     let mut failed = 0u32;
+    while let Some(result) = jobs.join_next().await {
+        let (entry, file_name, result) =
+            result.map_err(|e| Error::Other(format!("upload worker failed: {e}")))?;
+        if next_index < total {
+            let entry = entries[next_index].clone();
+            let client = Arc::clone(&client);
+            let sizes = sizes.clone();
+            jobs.spawn(async move {
+                let file_name = entry
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                println!("Uploading {file_name}...");
+                let sizes_ref: Vec<(&str, u32)> = sizes
+                    .iter()
+                    .map(|(label, width)| (label.as_str(), *width))
+                    .collect();
+                let result = upload_image_variants(
+                    &entry.path,
+                    client.as_ref(),
+                    &sizes_ref,
+                    Some(OverridePolicy::Existing),
+                )
+                .await;
+                (entry, file_name, result)
+            });
+            next_index += 1;
+        }
 
-    for entry in &entries {
-        let file_name = entry
-            .path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-
-        match upload_image_variants(&entry.path, &client, &sizes, Some(OverridePolicy::Existing))
-            .await
-        {
+        match result {
             Ok(_) => {
                 folder.move_to_processed(&entry.path)?;
                 println!("  ✓ {file_name} → processed/");
@@ -390,7 +504,13 @@ async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
                 failed += 1;
             }
         }
+        completed.fetch_add(1, Ordering::Relaxed);
     }
+
+    batch_spinner_running.store(false, Ordering::Relaxed);
+    let _ = batch_spinner.await;
+    print!("\r\x1b[2K");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
 
     println!();
     println!("Uploaded {uploaded}, failed {failed}");
@@ -598,25 +718,46 @@ mod tests {
             if calls > self.fail_after {
                 return Err(crate::errors::Error::Other("mock upload failure".into()));
             }
-            self.objects.lock().expect("mock object lock poisoned").insert(key.to_string(), data);
+            self.objects
+                .lock()
+                .expect("mock object lock poisoned")
+                .insert(key.to_string(), data);
             Ok(())
         }
 
         async fn object_exists(&self, key: &str) -> Result<bool> {
-            Ok(self.objects.lock().expect("mock object lock poisoned").contains_key(key))
+            Ok(self
+                .objects
+                .lock()
+                .expect("mock object lock poisoned")
+                .contains_key(key))
         }
 
         async fn get_object(&self, key: &str) -> Result<Option<Vec<u8>>> {
-            Ok(self.objects.lock().expect("mock object lock poisoned").get(key).cloned())
+            Ok(self
+                .objects
+                .lock()
+                .expect("mock object lock poisoned")
+                .get(key)
+                .cloned())
         }
 
         async fn delete_object(&self, key: &str) -> Result<()> {
-            self.objects.lock().expect("mock object lock poisoned").remove(key);
+            self.objects
+                .lock()
+                .expect("mock object lock poisoned")
+                .remove(key);
             Ok(())
         }
 
         async fn list_objects(&self, _prefix: &str) -> Result<Vec<String>> {
-            Ok(self.objects.lock().expect("mock object lock poisoned").keys().cloned().collect())
+            Ok(self
+                .objects
+                .lock()
+                .expect("mock object lock poisoned")
+                .keys()
+                .cloned()
+                .collect())
         }
 
         fn bucket(&self) -> &str {
@@ -663,10 +804,7 @@ mod tests {
 
     #[test]
     fn test_applicable_sizes_some() {
-        let sizes = vec![
-            ("large".to_string(), 1024),
-            ("medium".to_string(), 512),
-        ];
+        let sizes = vec![("large".to_string(), 1024), ("medium".to_string(), 512)];
         let result = applicable_sizes(2000, &sizes);
         assert_eq!(result, vec!["original", "large", "medium"]);
     }
@@ -691,7 +829,9 @@ mod tests {
         let sizes: Vec<(String, u32)> =
             vec![("large".to_string(), 1024), ("medium".to_string(), 512)];
 
-        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.expect("batch upload should succeed");
+        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes)
+            .await
+            .expect("batch upload should succeed");
         assert_eq!(uploaded, 0);
         assert_eq!(failed, 0);
     }
@@ -704,18 +844,24 @@ mod tests {
         let client = MockBucketClient::new("test-bucket", u32::MAX);
         let sizes: Vec<(String, u32)> = vec![("large".to_string(), 1024)];
 
-        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.expect("batch upload should succeed");
+        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes)
+            .await
+            .expect("batch upload should succeed");
         assert_eq!(uploaded, 1);
         assert_eq!(failed, 0);
 
         // File moved to processed/
         let processed_dir = root.join(PROCESSED_DIR);
         let entries: Vec<_> = std::fs::read_dir(&processed_dir)
-.expect("failed to read dir")            .filter_map(std::result::Result::ok)
+            .expect("failed to read dir")
+            .filter_map(std::result::Result::ok)
             .collect();
         assert_eq!(entries.len(), 1);
         let p = entries[0].path();
-        let name = p.file_name().expect("file name should exist").to_string_lossy();
+        let name = p
+            .file_name()
+            .expect("file name should exist")
+            .to_string_lossy();
         assert!(name.starts_with("test_"));
     }
 
@@ -731,18 +877,25 @@ mod tests {
         let client = MockBucketClient::new("test-bucket", 4);
         let sizes: Vec<(String, u32)> = vec![("large".to_string(), 1024)];
 
-        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes).await.expect("batch upload should succeed");
+        let (uploaded, failed) = crate::run_batch(&root, &client, &sizes)
+            .await
+            .expect("batch upload should succeed");
         assert_eq!(uploaded, 1);
         assert_eq!(failed, 1);
 
         // One file in processed/, one in failed/ (plus .error sidecar)
         let processed_entries: Vec<_> = std::fs::read_dir(root.join(PROCESSED_DIR))
-.expect("failed to read dir")            .filter_map(std::result::Result::ok)
+            .expect("failed to read dir")
+            .filter_map(std::result::Result::ok)
             .collect();
         let failed_entries: Vec<_> = std::fs::read_dir(root.join(FAILED_DIR))
-.expect("failed to read dir")            .filter_map(std::result::Result::ok)
+            .expect("failed to read dir")
+            .filter_map(std::result::Result::ok)
             .collect();
-        assert!(!processed_entries.is_empty(), "expected files in processed/");
+        assert!(
+            !processed_entries.is_empty(),
+            "expected files in processed/"
+        );
         assert!(!failed_entries.is_empty(), "expected files in failed/");
     }
 
@@ -772,7 +925,9 @@ mod tests {
             secret_key: None,
             region: None,
             endpoint: None,
-            command: Commands::DryRun { dir: dir.path().to_path_buf() },
+            command: Commands::DryRun {
+                dir: dir.path().to_path_buf(),
+            },
         };
         let result = dispatch(&cli).await;
         assert!(result.is_ok());

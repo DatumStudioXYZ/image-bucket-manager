@@ -1,4 +1,7 @@
 /target
+.env
+.im.toml
+.images
 *.swp
 *.swo
 *~

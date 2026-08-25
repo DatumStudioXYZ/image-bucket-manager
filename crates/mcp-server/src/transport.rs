@@ -3,10 +3,10 @@ use std::error::Error;
 use std::sync::Arc;
 
 use axum::{
+    Router,
     extract::Query,
     response::sse::{Event, Sse},
     routing::{get, post},
-    Router,
 };
 use futures_util::stream::Stream;
 use serde::Deserialize;
@@ -47,7 +47,10 @@ struct MessageQuery {
     session_id: Option<String>,
 }
 
-pub async fn run_http_transport(state: ServerState, port: u16) -> Result<(), Box<dyn Error + Send + Sync>> {
+pub async fn run_http_transport(
+    state: ServerState,
+    port: u16,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
     let (tx, _) = broadcast::channel::<String>(128);
     let tx = Arc::new(tx);
 
@@ -59,12 +62,16 @@ pub async fn run_http_transport(state: ServerState, port: u16) -> Result<(), Box
 
     let addr = format!("0.0.0.0:{port}");
     eprintln!("MCP HTTP server listening on {addr}");
-    let listener = tokio::net::TcpListener::bind(&addr)
-        .await
-        .map_err(|e| Box::<dyn Error + Send + Sync>::from(std::io::Error::other(format!("Failed to bind {addr}: {e}"))))?;
-    axum::serve(listener, app)
-        .await
-        .map_err(|e| Box::<dyn Error + Send + Sync>::from(std::io::Error::other(format!("HTTP server error: {e}"))))?;
+    let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| {
+        Box::<dyn Error + Send + Sync>::from(std::io::Error::other(format!(
+            "Failed to bind {addr}: {e}"
+        )))
+    })?;
+    axum::serve(listener, app).await.map_err(|e| {
+        Box::<dyn Error + Send + Sync>::from(std::io::Error::other(format!(
+            "HTTP server error: {e}"
+        )))
+    })?;
     Ok(())
 }
 
@@ -101,7 +108,9 @@ async fn message_handler(
 ) -> String {
     let (state, tx) = &*state;
 
-    let req: JsonRpcRequest = if let Ok(r) = serde_json::from_str(&body) { r } else {
+    let req: JsonRpcRequest = if let Ok(r) = serde_json::from_str(&body) {
+        r
+    } else {
         let err = JsonRpcResponse::invalid_request(None, "Invalid JSON-RPC");
         return serialize_response(&err);
     };
@@ -120,8 +129,7 @@ async fn message_handler(
 const SERIALIZE_ERROR_FALLBACK: &str = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Failed to serialize response"}}"#;
 
 fn serialize_response(resp: &JsonRpcResponse) -> String {
-    serde_json::to_string(resp)
-        .unwrap_or_else(|_| SERIALIZE_ERROR_FALLBACK.to_string())
+    serde_json::to_string(resp).unwrap_or_else(|_| SERIALIZE_ERROR_FALLBACK.to_string())
 }
 
 fn uuid_v4_simple() -> String {

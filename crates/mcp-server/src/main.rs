@@ -7,14 +7,17 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use image_uploader::{
-    create_aws_s3_client, find_in_dir, parse_file, resolve_config, CliOverrides, EnvVars,
+    CliOverrides, EnvVars, create_aws_s3_client, find_in_dir, parse_file, resolve_config,
 };
 
 use crate::protocol::ServerState;
 use crate::transport::{run_http_transport, run_stdio_transport};
 
 #[derive(Parser)]
-#[command(name = "image-bucket-mcp", about = "MCP server for image bucket access")]
+#[command(
+    name = "image-bucket-mcp",
+    about = "MCP server for image bucket access"
+)]
 struct Cli {
     /// Working directory for .im.toml config
     #[arg(short, long, default_value = ".")]

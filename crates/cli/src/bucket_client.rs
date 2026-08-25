@@ -122,12 +122,13 @@ impl BucketClient for AwsS3Client {
                 Ok(Some(data.into_bytes().to_vec()))
             }
             Err(e) => {
-                let msg = e.to_string();
-                if msg.contains("NoSuchKey") || msg.contains("NotFound") {
-                    Ok(None)
-                } else {
-                    Err(e.into())
-                }
+                let missing = e.as_service_error().is_some_and(|service_error| {
+                    matches!(
+                        service_error,
+                        aws_sdk_s3::operation::get_object::GetObjectError::NoSuchKey(_)
+                    )
+                });
+                if missing { Ok(None) } else { Err(e.into()) }
             }
         }
     }
@@ -237,8 +238,9 @@ mod tests {
             .secret_key("secret")
             .endpoint_url("aws")
             .build();
-        let client = create_aws_s3_client(&config).await.expect("failed to create S3 client");
+        let client = create_aws_s3_client(&config)
+            .await
+            .expect("failed to create S3 client");
         assert_eq!(client.bucket, "test-bucket");
     }
-
 }

@@ -316,7 +316,8 @@ fn list_tools(id: Option<Value>) -> JsonRpcResponse {
         },
         ToolDefinition {
             name: "resolve_wiki_link".into(),
-            description: "Resolve a wiki link like [[base_name]] to available image variants".into(),
+            description: "Resolve a wiki link like [[base_name]] to available image variants"
+                .into(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -356,11 +357,7 @@ fn list_tools(id: Option<Value>) -> JsonRpcResponse {
     JsonRpcResponse::success(id, serde_json::json!({ "tools": tools }))
 }
 
-fn handle_tool_call(
-    id: Option<Value>,
-    state: &ServerState,
-    params: &Value,
-) -> JsonRpcResponse {
+fn handle_tool_call(id: Option<Value>, state: &ServerState, params: &Value) -> JsonRpcResponse {
     let Some(name) = params.get("name").and_then(|v| v.as_str()) else {
         return JsonRpcResponse::invalid_request(id, "Missing tool name");
     };
@@ -481,7 +478,8 @@ async fn tool_resolve_wiki_link(state: &ServerState, args: &Value) -> Result<Too
     let key = format!("{base_name}.json");
     match state.client.get_object(&key).await {
         Ok(Some(bytes)) => {
-            let payload: UploadPayload = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let payload: UploadPayload =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             let sizes: Vec<String> = {
                 let mut s: Vec<_> = payload.images.iter().map(|i| i.size.clone()).collect();
                 s.sort();
@@ -541,7 +539,11 @@ async fn tool_download_image(state: &ServerState, args: &Value) -> Result<ToolRe
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("No image found for '{base_name}-{size}.{format}'"))?;
     let b64 = base64_encode(&data);
-    let mime = if format == "avif" { "image/avif" } else { "image/webp" };
+    let mime = if format == "avif" {
+        "image/avif"
+    } else {
+        "image/webp"
+    };
     let text = serde_json::to_string_pretty(&serde_json::json!({
         "data": b64,
         "mime_type": mime,
