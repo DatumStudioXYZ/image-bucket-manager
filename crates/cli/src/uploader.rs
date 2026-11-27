@@ -33,6 +33,28 @@ pub async fn upload_image_variants(
     default_sizes: &[(&str, u32)],
     override_policy: Option<OverridePolicy>,
 ) -> Result<UploadPayload> {
+    let (_, payload) =
+        upload_image_variants_inner(file_path, s3_client, default_sizes, override_policy, true)
+            .await?;
+    Ok(payload)
+}
+
+pub(crate) async fn upload_image_variants_without_catalog(
+    file_path: impl AsRef<Path>,
+    s3_client: &impl BucketClient,
+    default_sizes: &[(&str, u32)],
+    override_policy: Option<OverridePolicy>,
+) -> Result<(String, UploadPayload)> {
+    upload_image_variants_inner(file_path, s3_client, default_sizes, override_policy, false).await
+}
+
+async fn upload_image_variants_inner(
+    file_path: impl AsRef<Path>,
+    s3_client: &impl BucketClient,
+    default_sizes: &[(&str, u32)],
+    override_policy: Option<OverridePolicy>,
+    update_catalog: bool,
+) -> Result<(String, UploadPayload)> {
     let override_policy = override_policy.unwrap_or_default();
     let file_path = file_path.as_ref();
 
@@ -85,9 +107,11 @@ pub async fn upload_image_variants(
     metadata::upload_json_metadata(s3_client, base_name, &payload).await?;
 
     // Update YAML metadata
-    metadata::update_picture_yaml(s3_client, base_name, original_hash).await?;
+    if update_catalog {
+        metadata::update_picture_yaml(s3_client, base_name, original_hash).await?;
+    }
 
-    Ok(payload)
+    Ok((base_name.to_string(), payload))
 }
 
 /// Check if files already exist based on the override policy
@@ -99,12 +123,21 @@ async fn check_override_policy<T: BucketClient>(
 ) -> Result<()> {
     match policy {
         OverridePolicy::Existing => {
+            let json_key = format!("{base_name}.json");
             let mut keys_to_delete = Vec::new();
-            for (size_name, _, _) in sizes {
-                keys_to_delete.push(format!("{base_name}-{size_name}.avif"));
-                keys_to_delete.push(format!("{base_name}-{size_name}.webp"));
+            if let Ok(Some(bytes)) = s3_client.get_object(&json_key).await
+                && let Ok(existing) = serde_json::from_slice::<UploadPayload>(&bytes)
+            {
+                for img in existing.images {
+                    keys_to_delete.push(img.key);
+                }
+            } else {
+                for (size_name, _, _) in sizes {
+                    keys_to_delete.push(format!("{base_name}-{size_name}.avif"));
+                    keys_to_delete.push(format!("{base_name}-{size_name}.webp"));
+                }
             }
-            keys_to_delete.push(format!("{base_name}.json"));
+            keys_to_delete.push(json_key);
 
             for key in keys_to_delete {
                 let _ = s3_client.delete_object(&key).await;

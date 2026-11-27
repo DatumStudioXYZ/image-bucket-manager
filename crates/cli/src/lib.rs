@@ -44,37 +44,6 @@ pub use metadata::remove_from_picture_yaml;
 pub use std::path::{Path, PathBuf};
 pub use uploader::{delete_image, upload_image_variants};
 
-#[deprecated(
-    since = "0.0.0-alpha1",
-    note = "Use run_batch or ImageFolder + upload_image_variants directly"
-)]
-///
-/// # Errors
-///
-/// Returns an error if the directory cannot be read or an upload fails.
-pub async fn process_directory(path: impl AsRef<Path>, config: &BucketConfig) -> Result<()> {
-    let entries = std::fs::read_dir(path)?;
-
-    let client = crate::bucket_client::create_aws_s3_client(config).await?;
-
-    for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
-
-        if path.is_file() {
-            crate::uploader::upload_image_variants(
-                path,
-                &client,
-                &[("large", 1024), ("medium", 512)],
-                Some(OverridePolicy::Existing),
-            )
-            .await?;
-        }
-    }
-
-    Ok(())
-}
-
 /// Scan a directory and upload all image files using `ImageFolder`.
 /// Returns `(uploaded_count, failed_count)`.
 ///

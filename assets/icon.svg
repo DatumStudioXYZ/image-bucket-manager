@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- App icon background -->
+    <linearGradient id="bgGrad" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#17223B"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#090D18"/>
+    </linearGradient>
+
+    <radialGradient id="bgGlow" cx="50%" cy="32%" r="60%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#6366F1" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#090D18" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Bucket body -->
+    <linearGradient id="bucketGrad" x1="112" y1="120" x2="400" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="48%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+
+    <!-- Subtle glass sheen on left side of bucket -->
+    <linearGradient id="bucketSheen" x1="112" y1="140" x2="260" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Bucket top rim -->
+    <linearGradient id="rimGrad" x1="100" y1="110" x2="412" y2="162" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE"/>
+      <stop offset="50%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+
+    <!-- Bucket inner opening -->
+    <linearGradient id="innerRimGrad" x1="256" y1="112" x2="256" y2="160" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+
+    <!-- Sun -->
+    <radialGradient id="sunGrad" cx="38%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#FEF08A"/>
+      <stop offset="55%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </radialGradient>
+
+    <radialGradient id="sunHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FDE047" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#F97316" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Front mountain -->
+    <linearGradient id="mountainFront" x1="220" y1="230" x2="220" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="65%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#BAE6FD"/>
+    </linearGradient>
+
+    <!-- Back mountain -->
+    <linearGradient id="mountainBack" x1="322" y1="265" x2="322" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C7D2FE" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.85"/>
+    </linearGradient>
+
+    <!-- Soft drop shadow for bucket -->
+    <filter id="bucketShadow" x="-15%" y="-10%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#020617" flood-opacity="0.55"/>
+    </filter>
+
+    <!-- Clip path for bucket interior -->
+    <clipPath id="bucketClip">
+      <path d="M114 138 H398 L366 382 C363 401 347 414 328 414 H184 C165 414 149 401 146 382 L114 138 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Rounded squircle background -->
+  <rect x="20" y="20" width="472" height="472" rx="108" fill="url(#bgGrad)"/>
+  <rect x="20" y="20" width="472" height="472" rx="108" fill="url(#bgGlow)"/>
+  <rect x="22" y="22" width="468" height="468" rx="106" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="4"/>
+
+  <!-- Bucket group -->
+  <g filter="url(#bucketShadow)">
+    <!-- Bucket body -->
+    <path
+      d="M114 138 H398 L366 382 C363 401 347 414 328 414 H184 C165 414 149 401 146 382 L114 138 Z"
+      fill="url(#bucketGrad)"
+    />
+
+    <!-- Landscape / photo motif clipped inside the bucket -->
+    <g clip-path="url(#bucketClip)">
+      <!-- Sun halo + sun -->
+      <circle cx="314" cy="222" r="48" fill="url(#sunHalo)"/>
+      <circle cx="314" cy="222" r="26" fill="url(#sunGrad)"/>
+
+      <!-- Secondary (right) mountain peak -->
+      <path
+        d="M236 418 L322 278 C328 268 342 268 348 278 L418 418 Z"
+        fill="url(#mountainBack)"
+      />
+
+      <!-- Primary (left) mountain peak -->
+      <path
+        d="M104 418 L210 248 C217 237 233 237 240 248 L340 418 Z"
+        fill="url(#mountainFront)"
+      />
+
+      <!-- Left specular glass highlight -->
+      <path
+        d="M114 138 H206 L184 414 H146 L114 138 Z"
+        fill="url(#bucketSheen)"
+      />
+
+      <!-- Subtle bottom inner shadow -->
+      <rect x="112" y="394" width="288" height="24" fill="#0F172A" fill-opacity="0.14"/>
+    </g>
+
+    <!-- Bucket outline highlight -->
+    <path
+      d="M114 138 H398 L366 382 C363 401 347 414 328 414 H184 C165 414 149 401 146 382 L114 138 Z"
+      stroke="#FFFFFF"
+      stroke-opacity="0.22"
+      stroke-width="3"
+    />
+
+    <!-- Top elliptical rim -->
+    <ellipse cx="256" cy="136" rx="150" ry="30" fill="url(#rimGrad)"/>
+    <ellipse cx="256" cy="135" rx="131" ry="19" fill="url(#innerRimGrad)"/>
+    <ellipse cx="256" cy="136" rx="150" ry="30" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="2.5"/>
+  </g>
+</svg>

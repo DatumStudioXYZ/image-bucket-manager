@@ -168,7 +168,7 @@ fn prompt_sizes() -> Result<Vec<SizeEntry>> {
 /// Prompt for AI description/removal configuration.
 fn prompt_ai() -> Result<Option<AiConfig>> {
     let configure_ai = Confirm::new()
-        .with_prompt("Configure AI description/removal?")
+        .with_prompt("Configure AI description/removal? (note: not yet implemented in uploads)")
         .default(false)
         .interact()
         .map_err(|e| Error::Other(e.to_string()))?;

@@ -5,13 +5,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Shared state for the MCP server.
-#[derive(Clone)]
-pub struct ServerState {
-    pub client: Arc<AwsS3Client>,
+pub struct ServerState<C: BucketClient = AwsS3Client> {
+    pub client: Arc<C>,
 }
 
-impl ServerState {
-    pub fn new(client: AwsS3Client) -> Self {
+impl<C: BucketClient> Clone for ServerState<C> {
+    fn clone(&self) -> Self {
+        Self {
+            client: Arc::clone(&self.client),
+        }
+    }
+}
+
+impl<C: BucketClient> ServerState<C> {
+    pub fn new(client: C) -> Self {
         Self {
             client: Arc::new(client),
         }
@@ -86,6 +93,7 @@ impl JsonRpcResponse {
 // ── MCP method definitions ────────────────────────────────────────
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InitializeResult {
     pub protocol_version: String,
     pub capabilities: Capabilities,
@@ -99,6 +107,7 @@ pub struct Capabilities {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ResourcesCap {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subscribe: Option<bool>,
@@ -107,6 +116,7 @@ pub struct ResourcesCap {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ToolsCap {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list_changed: Option<bool>,
@@ -119,6 +129,7 @@ pub struct ServerInfo {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Resource {
     pub uri: String,
     pub name: String,
@@ -127,6 +138,7 @@ pub struct Resource {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ResourceContents {
     pub uri: String,
     pub mime_type: String,
@@ -134,6 +146,7 @@ pub struct ResourceContents {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ToolDefinition {
     pub name: String,
     pub description: String,
@@ -141,6 +154,7 @@ pub struct ToolDefinition {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ToolResult {
     pub content: Vec<ToolContent>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -156,14 +170,17 @@ pub struct ToolContent {
 
 // ── Handler dispatch ──────────────────────────────────────────────
 
-pub fn handle_request(state: &ServerState, req: &JsonRpcRequest) -> JsonRpcResponse {
+pub async fn handle_request<C: BucketClient>(
+    state: &ServerState<C>,
+    req: &JsonRpcRequest,
+) -> JsonRpcResponse {
     let id = req.id.clone();
     match req.method.as_str() {
         "initialize" => handle_initialize(id),
         "resources/list" => list_resources(id),
-        "resources/read" => handle_read_resource(id, state, &req.params),
+        "resources/read" => handle_read_resource(id, state, &req.params).await,
         "tools/list" => list_tools(id),
-        "tools/call" => handle_tool_call(id, state, &req.params),
+        "tools/call" => handle_tool_call(id, state, &req.params).await,
         _ => JsonRpcResponse::method_not_found(id, &req.method),
     }
 }
@@ -208,17 +225,16 @@ fn list_resources(id: Option<Value>) -> JsonRpcResponse {
     JsonRpcResponse::success(id, result)
 }
 
-fn handle_read_resource(id: Option<Value>, state: &ServerState, params: &Value) -> JsonRpcResponse {
+async fn handle_read_resource<C: BucketClient>(
+    id: Option<Value>,
+    state: &ServerState<C>,
+    params: &Value,
+) -> JsonRpcResponse {
     let Some(uri) = params.get("uri").and_then(|v| v.as_str()) else {
         return JsonRpcResponse::invalid_request(id, "Missing uri");
     };
 
-    let result = tokio::task::block_in_place(|| {
-        let rt = tokio::runtime::Handle::current();
-        rt.block_on(read_resource_inner(state, uri))
-    });
-
-    match result {
+    match read_resource_inner(state, uri).await {
         Ok(text) => {
             let contents = ResourceContents {
                 uri: uri.to_string(),
@@ -238,7 +254,10 @@ fn handle_read_resource(id: Option<Value>, state: &ServerState, params: &Value) 
     }
 }
 
-async fn read_resource_inner(state: &ServerState, uri: &str) -> Result<String, String> {
+async fn read_resource_inner<C: BucketClient>(
+    state: &ServerState<C>,
+    uri: &str,
+) -> Result<String, String> {
     match uri {
         "image-bucket://catalog" | "image-bucket://catalog.yaml" => {
             match state.client.get_object("picture.yml").await {
@@ -357,18 +376,17 @@ fn list_tools(id: Option<Value>) -> JsonRpcResponse {
     JsonRpcResponse::success(id, serde_json::json!({ "tools": tools }))
 }
 
-fn handle_tool_call(id: Option<Value>, state: &ServerState, params: &Value) -> JsonRpcResponse {
+async fn handle_tool_call<C: BucketClient>(
+    id: Option<Value>,
+    state: &ServerState<C>,
+    params: &Value,
+) -> JsonRpcResponse {
     let Some(name) = params.get("name").and_then(|v| v.as_str()) else {
         return JsonRpcResponse::invalid_request(id, "Missing tool name");
     };
     let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
 
-    let result = tokio::task::block_in_place(|| {
-        let rt = tokio::runtime::Handle::current();
-        rt.block_on(call_tool(state, name, arguments))
-    });
-
-    match result {
+    match call_tool(state, name, arguments).await {
         Ok(tool_result) => match serde_json::to_value(tool_result) {
             Ok(value) => JsonRpcResponse::success(id, value),
             Err(_) => JsonRpcResponse::internal_error(id, "Failed to serialize tool result"),
@@ -377,7 +395,11 @@ fn handle_tool_call(id: Option<Value>, state: &ServerState, params: &Value) -> J
     }
 }
 
-async fn call_tool(state: &ServerState, name: &str, args: Value) -> Result<ToolResult, String> {
+async fn call_tool<C: BucketClient>(
+    state: &ServerState<C>,
+    name: &str,
+    args: Value,
+) -> Result<ToolResult, String> {
     match name {
         "list_images" => tool_list_images(state).await,
         "get_image_info" => tool_get_image_info(state, &args).await,
@@ -388,7 +410,7 @@ async fn call_tool(state: &ServerState, name: &str, args: Value) -> Result<ToolR
     }
 }
 
-async fn tool_list_images(state: &ServerState) -> Result<ToolResult, String> {
+async fn tool_list_images<C: BucketClient>(state: &ServerState<C>) -> Result<ToolResult, String> {
     let bytes = state
         .client
         .get_object("picture.yml")
@@ -408,7 +430,10 @@ async fn tool_list_images(state: &ServerState) -> Result<ToolResult, String> {
     })
 }
 
-async fn tool_get_image_info(state: &ServerState, args: &Value) -> Result<ToolResult, String> {
+async fn tool_get_image_info<C: BucketClient>(
+    state: &ServerState<C>,
+    args: &Value,
+) -> Result<ToolResult, String> {
     let base_name = args
         .get("base_name")
         .and_then(|v| v.as_str())
@@ -431,7 +456,10 @@ async fn tool_get_image_info(state: &ServerState, args: &Value) -> Result<ToolRe
     })
 }
 
-async fn tool_search_images(state: &ServerState, args: &Value) -> Result<ToolResult, String> {
+async fn tool_search_images<C: BucketClient>(
+    state: &ServerState<C>,
+    args: &Value,
+) -> Result<ToolResult, String> {
     let query = args
         .get("query")
         .and_then(|v| v.as_str())
@@ -464,7 +492,10 @@ async fn tool_search_images(state: &ServerState, args: &Value) -> Result<ToolRes
     })
 }
 
-async fn tool_resolve_wiki_link(state: &ServerState, args: &Value) -> Result<ToolResult, String> {
+async fn tool_resolve_wiki_link<C: BucketClient>(
+    state: &ServerState<C>,
+    args: &Value,
+) -> Result<ToolResult, String> {
     let link = args
         .get("link")
         .and_then(|v| v.as_str())
@@ -518,7 +549,10 @@ async fn tool_resolve_wiki_link(state: &ServerState, args: &Value) -> Result<Too
     }
 }
 
-async fn tool_download_image(state: &ServerState, args: &Value) -> Result<ToolResult, String> {
+async fn tool_download_image<C: BucketClient>(
+    state: &ServerState<C>,
+    args: &Value,
+) -> Result<ToolResult, String> {
     let base_name = args
         .get("base_name")
         .and_then(|v| v.as_str())
@@ -581,4 +615,211 @@ fn base64_encode(data: &[u8]) -> String {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    struct MockClient {
+        objects: Mutex<HashMap<String, Vec<u8>>>,
+    }
+
+    impl MockClient {
+        fn with_objects(entries: Vec<(&str, Vec<u8>)>) -> Self {
+            let map = entries
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect();
+            Self {
+                objects: Mutex::new(map),
+            }
+        }
+    }
+
+    impl BucketClient for MockClient {
+        async fn upload(&self, key: &str, data: Vec<u8>) -> image_uploader::Result<()> {
+            self.objects.lock().unwrap().insert(key.to_string(), data);
+            Ok(())
+        }
+
+        async fn object_exists(&self, key: &str) -> image_uploader::Result<bool> {
+            Ok(self.objects.lock().unwrap().contains_key(key))
+        }
+
+        async fn get_object(&self, key: &str) -> image_uploader::Result<Option<Vec<u8>>> {
+            Ok(self.objects.lock().unwrap().get(key).cloned())
+        }
+
+        async fn delete_object(&self, key: &str) -> image_uploader::Result<()> {
+            self.objects.lock().unwrap().remove(key);
+            Ok(())
+        }
+
+        async fn list_objects(&self, prefix: &str) -> image_uploader::Result<Vec<String>> {
+            Ok(self
+                .objects
+                .lock()
+                .unwrap()
+                .keys()
+                .filter(|k| k.starts_with(prefix))
+                .cloned()
+                .collect())
+        }
+
+        fn bucket(&self) -> &str {
+            "test-bucket"
+        }
+    }
+
+    #[tokio::test]
+    async fn test_initialize_uses_camel_case() {
+        let state = ServerState::new(MockClient::with_objects(vec![]));
+        let req = JsonRpcRequest {
+            id: Some(serde_json::json!(1)),
+            method: "initialize".into(),
+            params: Value::Null,
+        };
+        let resp = handle_request(&state, &req).await;
+        let result = resp.result.expect("initialize should succeed");
+        assert_eq!(result["protocolVersion"], "2024-11-05");
+        assert_eq!(result["serverInfo"]["name"], "image-bucket-mcp");
+        assert!(result.get("protocol_version").is_none());
+    }
+
+    #[tokio::test]
+    async fn test_tools_list_uses_camel_case() {
+        let state = ServerState::new(MockClient::with_objects(vec![]));
+        let req = JsonRpcRequest {
+            id: Some(serde_json::json!(2)),
+            method: "tools/list".into(),
+            params: Value::Null,
+        };
+        let resp = handle_request(&state, &req).await;
+        let result = resp.result.expect("tools/list should succeed");
+        let tools = result["tools"].as_array().expect("tools array");
+        assert_eq!(tools.len(), 5);
+        assert!(tools[0].get("inputSchema").is_some());
+        assert!(tools[0].get("input_schema").is_none());
+    }
+
+    #[tokio::test]
+    async fn test_search_images_tool() {
+        let yaml = b"- base_name: hero_banner\n  hash: ABCDEF1234\n- base_name: avatar\n  hash: 1234567890\n";
+        let state = ServerState::new(MockClient::with_objects(vec![("picture.yml", yaml.to_vec())]));
+        let req = JsonRpcRequest {
+            id: Some(serde_json::json!(3)),
+            method: "tools/call".into(),
+            params: serde_json::json!({
+                "name": "search_images",
+                "arguments": { "query": "hero" }
+            }),
+        };
+        let resp = handle_request(&state, &req).await;
+        let result = resp.result.expect("search_images should succeed");
+        let text = result["content"][0]["text"].as_str().expect("text content");
+        assert!(text.contains("hero_banner"));
+        assert!(!text.contains("avatar"));
+    }
+
+    #[tokio::test]
+    async fn test_resources_list_and_read() {
+        let yaml = b"- base_name: hero\n  hash: ABCDEF1234\n";
+        let meta = br#"{"original_hash":"ABCDEF1234","images":[{"key":"hero-original.webp","size":"original","format":"webp"}]}"#;
+        let state = ServerState::new(MockClient::with_objects(vec![
+            ("picture.yml", yaml.to_vec()),
+            ("hero.json", meta.to_vec()),
+        ]));
+
+        let list_resp = handle_request(
+            &state,
+            &JsonRpcRequest {
+                id: Some(serde_json::json!(4)),
+                method: "resources/list".into(),
+                params: Value::Null,
+            },
+        )
+        .await;
+        let resources = list_resp.result.unwrap()["resources"].as_array().unwrap().clone();
+        assert_eq!(resources.len(), 2);
+        assert_eq!(resources[0]["mimeType"], "application/json");
+        assert!(resources[0].get("mime_type").is_none());
+
+        let read_resp = handle_request(
+            &state,
+            &JsonRpcRequest {
+                id: Some(serde_json::json!(5)),
+                method: "resources/read".into(),
+                params: serde_json::json!({ "uri": "image-bucket://hero/metadata" }),
+            },
+        )
+        .await;
+        let contents = &read_resp.result.unwrap()["contents"][0];
+        assert_eq!(contents["mimeType"], "application/json");
+        assert!(contents["text"].as_str().unwrap().contains("ABCDEF1234"));
+    }
+
+    #[tokio::test]
+    async fn test_resolve_wiki_link_and_download_image() {
+        let meta = br#"{"original_hash":"ABCDEF1234","images":[{"key":"hero-original.webp","size":"original","format":"webp"}]}"#;
+        let state = ServerState::new(MockClient::with_objects(vec![
+            ("hero.json", meta.to_vec()),
+            ("hero-original.webp", b"abc".to_vec()),
+        ]));
+
+        let ok_resp = handle_request(
+            &state,
+            &JsonRpcRequest {
+                id: Some(serde_json::json!(6)),
+                method: "tools/call".into(),
+                params: serde_json::json!({
+                    "name": "resolve_wiki_link",
+                    "arguments": { "link": "[[hero|original]]" }
+                }),
+            },
+        )
+        .await;
+        let text = ok_resp.result.unwrap()["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(text.contains("hero-original.webp"));
+
+        let missing_resp = handle_request(
+            &state,
+            &JsonRpcRequest {
+                id: Some(serde_json::json!(7)),
+                method: "tools/call".into(),
+                params: serde_json::json!({
+                    "name": "resolve_wiki_link",
+                    "arguments": { "link": "[[missing]]" }
+                }),
+            },
+        )
+        .await;
+        let missing_res = missing_resp.result.unwrap();
+        assert_eq!(missing_res["isError"], true);
+        assert!(missing_res.get("is_error").is_none());
+
+        let dl_resp = handle_request(
+            &state,
+            &JsonRpcRequest {
+                id: Some(serde_json::json!(8)),
+                method: "tools/call".into(),
+                params: serde_json::json!({
+                    "name": "download_image",
+                    "arguments": { "base_name": "hero" }
+                }),
+            },
+        )
+        .await;
+        let dl_text = dl_resp.result.unwrap()["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(dl_text.contains("\"YWJj\""));
+        assert!(dl_text.contains("image/webp"));
+    }
 }

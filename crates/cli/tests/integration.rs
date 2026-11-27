@@ -265,3 +265,39 @@ async fn test_get_object_returns_none_for_missing() {
         .expect("get_object should succeed");
     assert!(missing.is_none());
 }
+
+#[tokio::test]
+async fn test_override_existing_removes_orphaned_variants() {
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
+    let img_path = dir.path().join("photo.png");
+    create_test_image(&img_path);
+
+    let client = MockBucketClient::new("test-bucket");
+
+    // First upload with a "medium" (80px) variant
+    upload_image_variants(
+        &img_path,
+        &client,
+        &[("medium", 80)],
+        Some(OverridePolicy::Existing),
+    )
+    .await
+    .expect("first upload should succeed");
+
+    {
+        let objects = client.objects.lock().expect("mock object lock poisoned");
+        assert!(objects.contains_key("photo-medium.avif"));
+        assert!(objects.contains_key("photo-medium.webp"));
+    }
+
+    // Re-upload without the "medium" size — old medium variants must be deleted
+    upload_image_variants(&img_path, &client, &[], Some(OverridePolicy::Existing))
+        .await
+        .expect("second upload should succeed");
+
+    let objects = client.objects.lock().expect("mock object lock poisoned");
+    assert!(objects.contains_key("photo-original.avif"));
+    assert!(objects.contains_key("photo-original.webp"));
+    assert!(!objects.contains_key("photo-medium.avif"));
+    assert!(!objects.contains_key("photo-medium.webp"));
+}

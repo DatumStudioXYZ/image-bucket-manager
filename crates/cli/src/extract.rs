@@ -1,4 +1,5 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
 use regex::Regex;
 
@@ -78,18 +79,33 @@ pub struct WikiLink {
     pub format: Option<String>,
 }
 
+static WIKI_LINK_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[\[([a-zA-Z0-9_\-./]+)(?:\|([a-zA-Z0-9_\-]+))?(?:\|([a-zA-Z0-9_\-]+))?\]\]")
+        .expect("valid wiki-link regex")
+});
+
 /// Parse wiki links from text content.
 pub fn parse_wiki_links(text: &str) -> Vec<WikiLink> {
-    let re =
-        Regex::new(r"\[\[([a-zA-Z0-9_\-./]+)(?:\|([a-zA-Z0-9_\-]+))?(?:\|([a-zA-Z0-9_\-]+))?\]\]")
-            .expect("valid wiki-link regex");
-    re.captures_iter(text)
+    WIKI_LINK_RE
+        .captures_iter(text)
         .map(|cap| WikiLink {
             base_name: cap[1].to_string(),
             size: cap.get(2).map(|m| m.as_str().to_string()),
             format: cap.get(3).map(|m| m.as_str().to_string()),
         })
         .collect()
+}
+
+fn is_safe_base_name(base_name: &str) -> bool {
+    if base_name.is_empty() || base_name.contains('\\') {
+        return false;
+    }
+    let path = Path::new(base_name);
+    if path.is_absolute() {
+        return false;
+    }
+    path.components()
+        .all(|c| matches!(c, Component::Normal(_)))
 }
 
 /// Recursively collect text files from the given paths.
@@ -200,13 +216,17 @@ pub async fn download_wiki_images(
     }
     summary.links_found = links_map.len();
 
-    // Fetch the catalog once to know which images exist
-    let catalog = fetch_catalog(client).await?;
-
     // Ensure images directory exists
     std::fs::create_dir_all(images_dir)?;
 
     for (base_name, link) in &links_map {
+        if !is_safe_base_name(base_name) {
+            summary
+                .errors
+                .push(format!("{base_name}: invalid path in wiki link"));
+            continue;
+        }
+
         let size = link.size.as_deref().unwrap_or(preferred_size);
         let format = link.format.as_deref().unwrap_or(preferred_format);
 
@@ -217,9 +237,13 @@ pub async fn download_wiki_images(
             continue;
         }
 
-        // Check if base_name is in the catalog
-        if !catalog.iter().any(|r| r.base_name == *base_name) {
-            // Not in catalog — try a direct download anyway
+        if let Some(parent) = cache_path.parent()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            summary
+                .errors
+                .push(format!("{base_name}: write error: {e}"));
+            continue;
         }
 
         // Try to download
@@ -262,14 +286,6 @@ pub async fn download_wiki_images(
     }
 
     Ok(summary)
-}
-
-/// Fetch the central picture.yml catalog from the bucket.
-async fn fetch_catalog(client: &impl BucketClient) -> Result<Vec<crate::metadata::PictureRecord>> {
-    match client.get_object("picture.yml").await? {
-        Some(bytes) => Ok(serde_yaml::from_slice(&bytes)?),
-        None => Ok(Vec::new()),
-    }
 }
 
 #[cfg(test)]
@@ -404,5 +420,64 @@ mod tests {
             collect_text_files(&[dir.path().to_path_buf()]).expect("failed to collect text files");
         assert_eq!(files.len(), 1);
         assert!(files[0].ends_with("root.md"));
+    }
+
+    #[test]
+    fn test_is_safe_base_name() {
+        assert!(is_safe_base_name("photo"));
+        assert!(is_safe_base_name("images/photo"));
+        assert!(!is_safe_base_name(""));
+        assert!(!is_safe_base_name("../secret"));
+        assert!(!is_safe_base_name("a/../../b"));
+        assert!(!is_safe_base_name("/etc/passwd"));
+        assert!(!is_safe_base_name("a\\b"));
+    }
+
+    #[tokio::test]
+    async fn test_download_wiki_images_blocks_traversal_and_creates_nested_dirs() {
+        struct MemClient(std::collections::HashMap<String, Vec<u8>>);
+        impl BucketClient for MemClient {
+            async fn upload(&self, _key: &str, _data: Vec<u8>) -> Result<()> {
+                Ok(())
+            }
+            async fn object_exists(&self, key: &str) -> Result<bool> {
+                Ok(self.0.contains_key(key))
+            }
+            async fn get_object(&self, key: &str) -> Result<Option<Vec<u8>>> {
+                Ok(self.0.get(key).cloned())
+            }
+            async fn delete_object(&self, _key: &str) -> Result<()> {
+                Ok(())
+            }
+            async fn list_objects(&self, _prefix: &str) -> Result<Vec<String>> {
+                Ok(self.0.keys().cloned().collect())
+            }
+            fn bucket(&self) -> &str {
+                "test"
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let doc = dir.path().join("note.md");
+        std::fs::write(&doc, "[[../escape|original|txt]] [[sub/photo]]").expect("write note");
+        let out_dir = dir.path().join("out");
+
+        let mut map = std::collections::HashMap::new();
+        map.insert("../escape-original.txt".into(), b"pwned".to_vec());
+        map.insert("sub/photo-original.webp".into(), b"imgdata".to_vec());
+        let client = MemClient(map);
+
+        let summary = download_wiki_images(&client, &[doc], "original", "webp", &out_dir)
+            .await
+            .expect("download_wiki_images should succeed");
+
+        assert_eq!(summary.downloaded, 1);
+        assert_eq!(summary.errors.len(), 1);
+        assert!(summary.errors[0].contains("invalid path"));
+        assert!(!dir.path().join("escape.txt").exists());
+        assert_eq!(
+            std::fs::read(out_dir.join("sub/photo.webp")).expect("nested file"),
+            b"imgdata"
+        );
     }
 }

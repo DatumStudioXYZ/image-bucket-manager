@@ -71,3 +71,26 @@ impl ImageClient {
         serde_yaml::from_str(&text).map_err(|e| e.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_url_defaults_and_trailing_slash() {
+        let client = ImageClient::new("https://images.example.com///");
+        assert_eq!(
+            client.url("hero", None, None),
+            "https://images.example.com/hero-original.webp"
+        );
+    }
+
+    #[test]
+    fn test_url_custom_size_and_format() {
+        let client = ImageClient::new("https://images.example.com");
+        assert_eq!(
+            client.url("hero", Some("large"), Some("avif")),
+            "https://images.example.com/hero-large.avif"
+        );
+    }
+}

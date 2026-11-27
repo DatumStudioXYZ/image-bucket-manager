@@ -117,15 +117,15 @@ pub enum Commands {
 pub async fn dispatch(cli: &Cli) -> Result<()> {
     match &cli.command {
         Commands::Add { paths } => {
-            let config = build_bucket_config(cli);
-            run_add(paths, &config).await
+            let resolved = resolve_config_from_cli(cli, Path::new("."));
+            run_add(paths, &resolved).await
         }
         Commands::List { prefix } => {
-            let config = build_bucket_config(cli);
+            let config = resolve_config_from_cli(cli, Path::new(".")).to_bucket_config();
             run_list(prefix.as_deref(), &config).await
         }
         Commands::Delete { base_name } | Commands::Remove { base_name } => {
-            let config = build_bucket_config(cli);
+            let config = resolve_config_from_cli(cli, Path::new(".")).to_bucket_config();
             run_delete(base_name, &config).await
         }
         Commands::Init => run_init(),
@@ -142,7 +142,7 @@ pub async fn dispatch(cli: &Cli) -> Result<()> {
             format,
             output,
         } => {
-            let config = build_bucket_config(cli);
+            let config = resolve_config_from_cli(cli, Path::new(".")).to_bucket_config();
             run_extract(paths, size, format, output, &config).await
         }
     }
@@ -174,16 +174,6 @@ where
     result
 }
 
-fn build_bucket_config(cli: &Cli) -> BucketConfig {
-    BucketConfig::builder()
-        .bucket(cli.bucket.as_deref().unwrap_or(""))
-        .access_key(cli.access_key.as_deref().unwrap_or(""))
-        .secret_key(cli.secret_key.as_deref().unwrap_or(""))
-        .region(cli.region.as_deref().unwrap_or("us-east-1"))
-        .endpoint_url(cli.endpoint.as_deref().unwrap_or("aws"))
-        .build()
-}
-
 fn resolve_config_from_cli(cli: &Cli, dir: &Path) -> ResolvedConfig {
     let cli_overrides = CliOverrides {
         bucket: cli.bucket.clone(),
@@ -194,13 +184,18 @@ fn resolve_config_from_cli(cli: &Cli, dir: &Path) -> ResolvedConfig {
         working_dir: Some(dir.to_path_buf()),
     };
     let env = EnvVars::from_env();
-    let file_path = find_in_dir(dir);
+    let file_path = find_in_dir(dir).or_else(|| find_in_dir(Path::new(".")));
     let file = file_path.as_ref().and_then(|p| parse_file(p).ok());
     resolve_config(&cli_overrides, file.as_ref(), &env)
 }
 
-async fn run_add(paths: &[PathBuf], config: &BucketConfig) -> Result<()> {
-    let client = create_aws_s3_client(config).await?;
+async fn run_add(paths: &[PathBuf], resolved: &ResolvedConfig) -> Result<()> {
+    let client = create_aws_s3_client(&resolved.to_bucket_config()).await?;
+    let sizes_ref: Vec<(&str, u32)> = resolved
+        .sizes
+        .iter()
+        .map(|(l, w)| (l.as_str(), *w))
+        .collect();
 
     for path in paths {
         if path.is_dir() {
@@ -212,7 +207,7 @@ async fn run_add(paths: &[PathBuf], config: &BucketConfig) -> Result<()> {
                     upload_image_variants(
                         &path,
                         &client,
-                        &[("large", 1024), ("medium", 512)],
+                        &sizes_ref,
                         Some(OverridePolicy::Existing),
                     )
                     .await?;
@@ -220,13 +215,8 @@ async fn run_add(paths: &[PathBuf], config: &BucketConfig) -> Result<()> {
                 }
             }
         } else if path.is_file() {
-            upload_image_variants(
-                path,
-                &client,
-                &[("large", 1024), ("medium", 512)],
-                Some(OverridePolicy::Existing),
-            )
-            .await?;
+            upload_image_variants(path, &client, &sizes_ref, Some(OverridePolicy::Existing))
+                .await?;
             println!("Uploaded: {}", path.display());
         }
     }
@@ -339,7 +329,7 @@ fn run_dry_run(cli: &Cli, dir: &Path) -> Result<()> {
         let removal = if ai.remove_sensitive { "on" } else { "off" };
         let describe = if ai.describe { "on" } else { "off" };
         println!(
-            "AI: removal={}, describe={}, keywords={:?}",
+            "AI: removal={}, describe={}, keywords={:?} (not yet implemented)",
             removal, describe, ai.keywords
         );
     }
@@ -433,10 +423,12 @@ async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
         }
     });
 
-    for _ in 0..worker_count {
-        let entry = entries[next_index].clone();
-        let client = Arc::clone(&client);
-        let sizes = sizes.clone();
+    fn spawn_upload<C: BucketClient + 'static>(
+        jobs: &mut JoinSet<(crate::ImageEntry, String, Result<(String, crate::UploadPayload)>)>,
+        entry: crate::ImageEntry,
+        client: Arc<C>,
+        sizes: Vec<(String, u32)>,
+    ) {
         jobs.spawn(async move {
             let file_name = entry
                 .path
@@ -448,7 +440,7 @@ async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
                 .iter()
                 .map(|(label, width)| (label.as_str(), *width))
                 .collect();
-            let result = upload_image_variants(
+            let result = crate::uploader::upload_image_variants_without_catalog(
                 &entry.path,
                 client.as_ref(),
                 &sizes_ref,
@@ -457,43 +449,37 @@ async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
             .await;
             (entry, file_name, result)
         });
+    }
+
+    for _ in 0..worker_count {
+        spawn_upload(
+            &mut jobs,
+            entries[next_index].clone(),
+            Arc::clone(&client),
+            sizes.clone(),
+        );
         next_index += 1;
     }
 
     let mut uploaded = 0u32;
     let mut failed = 0u32;
+    let mut catalog_updates: Vec<(String, String)> = Vec::new();
     while let Some(result) = jobs.join_next().await {
         let (entry, file_name, result) =
             result.map_err(|e| Error::Other(format!("upload worker failed: {e}")))?;
         if next_index < total {
-            let entry = entries[next_index].clone();
-            let client = Arc::clone(&client);
-            let sizes = sizes.clone();
-            jobs.spawn(async move {
-                let file_name = entry
-                    .path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                println!("Uploading {file_name}...");
-                let sizes_ref: Vec<(&str, u32)> = sizes
-                    .iter()
-                    .map(|(label, width)| (label.as_str(), *width))
-                    .collect();
-                let result = upload_image_variants(
-                    &entry.path,
-                    client.as_ref(),
-                    &sizes_ref,
-                    Some(OverridePolicy::Existing),
-                )
-                .await;
-                (entry, file_name, result)
-            });
+            spawn_upload(
+                &mut jobs,
+                entries[next_index].clone(),
+                Arc::clone(&client),
+                sizes.clone(),
+            );
             next_index += 1;
         }
 
         match result {
-            Ok(_) => {
+            Ok((base_name, payload)) => {
+                catalog_updates.push((base_name, payload.original_hash));
                 folder.move_to_processed(&entry.path)?;
                 println!("  ✓ {file_name} → processed/");
                 uploaded += 1;
@@ -505,6 +491,10 @@ async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
             }
         }
         completed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    if !catalog_updates.is_empty() {
+        crate::metadata::update_picture_yaml_batch(client.as_ref(), &catalog_updates).await?;
     }
 
     batch_spinner_running.store(false, Ordering::Relaxed);

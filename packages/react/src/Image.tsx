@@ -1,5 +1,5 @@
 import type { ImgHTMLAttributes } from "react";
-import { useImage } from "./useImage.js";
+import { useImageClient } from "./ImageClientContext.js";
 
 export interface ImageProps
   extends Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> {
@@ -9,11 +9,8 @@ export interface ImageProps
 }
 
 export function Image({ base, size, format, ...imgProps }: ImageProps) {
-  const { url, isLoading, error } = useImage(base, { size, format });
+  const client = useImageClient();
+  const src = client.url(base, { size, format });
 
-  if (error) {
-    return <span data-error>{error}</span>;
-  }
-
-  return <img {...imgProps} src={isLoading ? undefined : url} alt={imgProps.alt ?? base} />;
+  return <img {...imgProps} src={src} alt={imgProps.alt ?? base} />;
 }

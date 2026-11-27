@@ -5,6 +5,9 @@ use aws_sdk_s3::{
     {Client, config::Region},
 };
 use std::future::Future;
+use std::time::Duration;
+
+const MAX_ATTEMPTS: u32 = 5;
 
 /// `S3Client` trait defines the interface for interacting with S3-compatible storage
 pub trait BucketClient: Send + Sync {
@@ -58,14 +61,19 @@ impl BucketClient for AwsS3Client {
     ///
     /// Result<()> indicating success or an `S3UploaderError` on failure
     async fn upload(&self, key: &str, data: Vec<u8>) -> Result<()> {
-        let body = ByteStream::from(data);
-        self.client
-            .put_object()
-            .bucket(&self.bucket)
-            .key(key)
-            .body(body)
-            .send()
-            .await?;
+        with_retries("upload", || async {
+            let body = ByteStream::from(data.clone());
+            self.client
+                .put_object()
+                .bucket(&self.bucket)
+                .key(key)
+                .body(body)
+                .send()
+                .await
+                .map(|_| ())
+                .map_err(Into::into)
+        })
+        .await?;
         Ok(())
     }
 
@@ -79,13 +87,17 @@ impl BucketClient for AwsS3Client {
     ///
     /// Result<bool> indicating if the object exists, or an `S3UploaderError` on failure
     async fn object_exists(&self, key: &str) -> Result<bool> {
-        match self
-            .client
-            .head_object()
-            .bucket(&self.bucket)
-            .key(key)
-            .send()
-            .await
+        match with_retries("check object", || async {
+            self.client
+                .head_object()
+                .bucket(&self.bucket)
+                .key(key)
+                .send()
+                .await
+                .map(|_| true)
+                .map_err(Into::into)
+        })
+        .await
         {
             Ok(_) => Ok(true),
             Err(e) => {
@@ -109,25 +121,22 @@ impl BucketClient for AwsS3Client {
     /// Result<Option<Vec<u8>>> containing the object's bytes if found,
     /// None if the object doesn't exist, or an `S3UploaderError` on failure
     async fn get_object(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        match self
-            .client
-            .get_object()
-            .bucket(&self.bucket)
-            .key(key)
-            .send()
-            .await
+        match with_retries("download object", || async {
+            let output = self
+                .client
+                .get_object()
+                .bucket(&self.bucket)
+                .key(key)
+                .send()
+                .await?;
+            let data = output.body.collect().await?;
+            Ok::<Vec<u8>, crate::errors::Error>(data.into_bytes().to_vec())
+        })
+        .await
         {
-            Ok(output) => {
-                let data = output.body.collect().await?;
-                Ok(Some(data.into_bytes().to_vec()))
-            }
+            Ok(data) => Ok(Some(data)),
             Err(e) => {
-                let missing = e.as_service_error().is_some_and(|service_error| {
-                    matches!(
-                        service_error,
-                        aws_sdk_s3::operation::get_object::GetObjectError::NoSuchKey(_)
-                    )
-                });
+                let missing = e.to_string().contains("NoSuchKey");
                 if missing { Ok(None) } else { Err(e.into()) }
             }
         }
@@ -143,12 +152,17 @@ impl BucketClient for AwsS3Client {
     ///
     /// Result<()> indicating success or an `S3UploaderError` on failure
     async fn delete_object(&self, key: &str) -> Result<()> {
-        self.client
-            .delete_object()
-            .bucket(&self.bucket)
-            .key(key)
-            .send()
-            .await?;
+        with_retries("delete object", || async {
+            self.client
+                .delete_object()
+                .bucket(&self.bucket)
+                .key(key)
+                .send()
+                .await
+                .map(|_| ())
+                .map_err(Into::into)
+        })
+        .await?;
         Ok(())
     }
 
@@ -162,18 +176,45 @@ impl BucketClient for AwsS3Client {
     ///
     /// A list of object keys matching the prefix
     async fn list_objects(&self, prefix: &str) -> Result<Vec<String>> {
-        let result = self
-            .client
-            .list_objects_v2()
-            .bucket(&self.bucket)
-            .prefix(prefix)
-            .send()
+        let mut keys = Vec::new();
+        let mut continuation_token: Option<String> = None;
+
+        loop {
+            let token = continuation_token.clone();
+            let result = with_retries("list objects", || {
+                let token = token.clone();
+                async move {
+                    let mut req = self
+                        .client
+                        .list_objects_v2()
+                        .bucket(&self.bucket)
+                        .prefix(prefix);
+                    if let Some(t) = token {
+                        req = req.continuation_token(t);
+                    }
+                    req.send().await.map_err(Into::into)
+                }
+            })
             .await?;
-        Ok(result
-            .contents()
-            .iter()
-            .filter_map(|obj| obj.key().map(std::string::ToString::to_string))
-            .collect())
+
+            keys.extend(
+                result
+                    .contents()
+                    .iter()
+                    .filter_map(|obj| obj.key().map(std::string::ToString::to_string)),
+            );
+
+            if result.is_truncated() == Some(true) {
+                continuation_token = result.next_continuation_token().map(str::to_string);
+                if continuation_token.is_none() {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+
+        Ok(keys)
     }
 
     /// Returns the name of the S3 bucket being used.
@@ -184,6 +225,53 @@ impl BucketClient for AwsS3Client {
     fn bucket(&self) -> &str {
         &self.bucket
     }
+}
+
+async fn with_retries<T, F, Fut>(operation: &str, mut action: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
+    let mut last_error = None;
+
+    for attempt in 1..=MAX_ATTEMPTS {
+        match action().await {
+            Ok(value) => return Ok(value),
+            Err(error) if attempt < MAX_ATTEMPTS && is_transient(&error) => {
+                let delay = Duration::from_millis(250 * 2_u64.pow(attempt - 1));
+                eprintln!(
+                    "S3 {operation} failed (attempt {attempt}/{MAX_ATTEMPTS}); retrying in {}ms: {error}",
+                    delay.as_millis()
+                );
+                tokio::time::sleep(delay).await;
+                last_error = Some(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+
+    Err(last_error.expect("retry loop always records its final transient error"))
+}
+
+fn is_transient(error: &crate::errors::Error) -> bool {
+    let message = error.to_string().to_ascii_lowercase();
+    [
+        "connection reset",
+        "connection closed",
+        "connection refused",
+        "timed out",
+        "timeout",
+        "dispatch failure",
+        "service unavailable",
+        "internal server error",
+        "slowdown",
+        "status code: 500",
+        "status code: 502",
+        "status code: 503",
+        "status code: 504",
+    ]
+    .iter()
+    .any(|pattern| message.contains(pattern))
 }
 
 /// Creates a new AWS S3 client from the provided configuration.

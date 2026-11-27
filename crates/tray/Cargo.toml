@@ -1,0 +1,8 @@
+[package]
+name = "image-bucket-tray"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+tray-icon = "0.27.0"

@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::error::Error;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::{
     Router,
@@ -11,10 +12,11 @@ use axum::{
 use futures_util::stream::Stream;
 use serde::Deserialize;
 use tokio::io::AsyncBufReadExt;
-use tokio::sync::broadcast;
-use tower_http::cors::CorsLayer;
+use tokio::sync::mpsc;
 
 use crate::protocol::{self, JsonRpcRequest, JsonRpcResponse, ServerState};
+
+type Sessions = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<String>>>>;
 
 // ── Stdio transport ───────────────────────────────────────────────
 
@@ -34,7 +36,7 @@ pub async fn run_stdio_transport(state: ServerState) -> Result<(), Box<dyn Error
                 continue;
             }
         };
-        let resp = protocol::handle_request(&state, &req);
+        let resp = protocol::handle_request(&state, &req).await;
         println!("{}", serialize_response(&resp));
     }
     Ok(())
@@ -51,16 +53,14 @@ pub async fn run_http_transport(
     state: ServerState,
     port: u16,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let (tx, _) = broadcast::channel::<String>(128);
-    let tx = Arc::new(tx);
+    let sessions: Sessions = Arc::new(Mutex::new(HashMap::new()));
 
     let app = Router::new()
         .route("/sse", get(sse_handler))
         .route("/message", post(message_handler))
-        .layer(CorsLayer::permissive())
-        .with_state((state, tx));
+        .with_state((state, sessions));
 
-    let addr = format!("0.0.0.0:{port}");
+    let addr = format!("127.0.0.1:{port}");
     eprintln!("MCP HTTP server listening on {addr}");
     let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| {
         Box::<dyn Error + Send + Sync>::from(std::io::Error::other(format!(
@@ -76,25 +76,27 @@ pub async fn run_http_transport(
 }
 
 async fn sse_handler(
-    state: axum::extract::State<(ServerState, Arc<broadcast::Sender<String>>)>,
+    state: axum::extract::State<(ServerState, Sessions)>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let (_, tx) = &*state;
-    let rx = tx.subscribe();
+    let (_, sessions) = &*state;
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let session_id = uuid_v4_simple();
+    if let Ok(mut map) = sessions.lock() {
+        map.insert(session_id.clone(), tx);
+    }
+
+    let sessions_cleanup = Arc::clone(sessions);
+    let sid_cleanup = session_id.clone();
 
     // Send the endpoint event
     let endpoint = format!("/message?session_id={session_id}");
     let stream = async_stream::stream! {
         yield Ok(Event::default().event("endpoint").data(endpoint));
-        let mut rx = rx;
-        loop {
-            match rx.recv().await {
-                Ok(msg) => {
-                    yield Ok(Event::default().event("message").data(msg));
-                }
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => break,
-            }
+        while let Some(msg) = rx.recv().await {
+            yield Ok(Event::default().event("message").data(msg));
+        }
+        if let Ok(mut map) = sessions_cleanup.lock() {
+            map.remove(&sid_cleanup);
         }
     };
 
@@ -102,11 +104,11 @@ async fn sse_handler(
 }
 
 async fn message_handler(
-    state: axum::extract::State<(ServerState, Arc<broadcast::Sender<String>>)>,
+    state: axum::extract::State<(ServerState, Sessions)>,
     query: Query<MessageQuery>,
     body: String,
 ) -> String {
-    let (state, tx) = &*state;
+    let (state, sessions) = &*state;
 
     let req: JsonRpcRequest = if let Ok(r) = serde_json::from_str(&body) {
         r
@@ -115,11 +117,14 @@ async fn message_handler(
         return serialize_response(&err);
     };
 
-    let resp = protocol::handle_request(state, &req);
+    let resp = protocol::handle_request(state, &req).await;
     let out = serialize_response(&resp);
 
-    // If there's a session_id, send the response via SSE
-    if let Some(_sid) = &query.session_id {
+    // If there's a session_id, send the response only to that session's SSE stream
+    if let Some(sid) = &query.session_id
+        && let Ok(map) = sessions.lock()
+        && let Some(tx) = map.get(sid)
+    {
         let _ = tx.send(out.clone());
     }
 

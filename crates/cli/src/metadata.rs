@@ -25,6 +25,21 @@ pub async fn update_picture_yaml<T>(s3_client: &T, base_name: &str, hash: String
 where
     T: BucketClient,
 {
+    update_picture_yaml_batch(s3_client, &[(base_name.to_string(), hash)]).await
+}
+
+/// Update the picture.yml file with multiple image records in a single read-modify-write.
+pub async fn update_picture_yaml_batch<T>(
+    s3_client: &T,
+    updates: &[(String, String)],
+) -> Result<()>
+where
+    T: BucketClient,
+{
+    if updates.is_empty() {
+        return Ok(());
+    }
+
     let picture_key = "picture.yml";
     println!("  picture.yml: checking existing catalog");
 
@@ -41,14 +56,13 @@ where
             Vec::new()
         };
 
-    // Remove existing record with same base name if present
-    records.retain(|r| r.base_name != base_name);
-
-    // Add new record
-    records.push(PictureRecord {
-        base_name: base_name.to_string(),
-        hash,
-    });
+    for (base_name, hash) in updates {
+        records.retain(|r| r.base_name != *base_name);
+        records.push(PictureRecord {
+            base_name: base_name.clone(),
+            hash: hash.clone(),
+        });
+    }
 
     // Serialize and upload
     let yaml_str = serde_yaml::to_string(&records)
