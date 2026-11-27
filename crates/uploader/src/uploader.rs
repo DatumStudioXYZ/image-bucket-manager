@@ -1,11 +1,7 @@
 use crate::bucket_client::BucketClient;
-use crate::config::OverridePolicy;
-use crate::errors::{Error, Result};
-use crate::hash_utils;
-use crate::image::{ImageDetail, UploadPayload};
-use crate::image_processor;
 use crate::metadata;
-use image::DynamicImage;
+use image_bucket_core::{Error, ImageDetail, OverridePolicy, Result, UploadPayload};
+use image_bucket_transcoder::{DynamicImage, hash_utils, image_processor};
 use std::path::Path;
 
 /// Asynchronously uploads image variants to S3, uploads a JSON payload,
@@ -39,7 +35,7 @@ pub async fn upload_image_variants(
     Ok(payload)
 }
 
-pub(crate) async fn upload_image_variants_without_catalog(
+pub async fn upload_image_variants_without_catalog(
     file_path: impl AsRef<Path>,
     s3_client: &impl BucketClient,
     default_sizes: &[(&str, u32)],
@@ -64,7 +60,7 @@ async fn upload_image_variants_inner(
     let original_hash = hash_utils::compute_hash(&image_bytes);
 
     // Decode the image.
-    let original_image = image::load_from_memory(&image_bytes)?;
+    let original_image = image_processor::decode_image(&image_bytes)?;
     let original_width = original_image.width();
     let original_height = original_image.height();
 

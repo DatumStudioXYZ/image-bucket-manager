@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use image_uploader::{AwsS3Client, BucketClient, UploadPayload};
+#[cfg(test)]
+use image_bucket_core::Result as CoreResult;
+use image_bucket_core::UploadPayload;
+use image_bucket_uploader::{AwsS3Client, BucketClient};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -640,25 +643,25 @@ mod tests {
     }
 
     impl BucketClient for MockClient {
-        async fn upload(&self, key: &str, data: Vec<u8>) -> image_uploader::Result<()> {
+        async fn upload(&self, key: &str, data: Vec<u8>) -> CoreResult<()> {
             self.objects.lock().unwrap().insert(key.to_string(), data);
             Ok(())
         }
 
-        async fn object_exists(&self, key: &str) -> image_uploader::Result<bool> {
+        async fn object_exists(&self, key: &str) -> CoreResult<bool> {
             Ok(self.objects.lock().unwrap().contains_key(key))
         }
 
-        async fn get_object(&self, key: &str) -> image_uploader::Result<Option<Vec<u8>>> {
+        async fn get_object(&self, key: &str) -> CoreResult<Option<Vec<u8>>> {
             Ok(self.objects.lock().unwrap().get(key).cloned())
         }
 
-        async fn delete_object(&self, key: &str) -> image_uploader::Result<()> {
+        async fn delete_object(&self, key: &str) -> CoreResult<()> {
             self.objects.lock().unwrap().remove(key);
             Ok(())
         }
 
-        async fn list_objects(&self, prefix: &str) -> image_uploader::Result<Vec<String>> {
+        async fn list_objects(&self, prefix: &str) -> CoreResult<Vec<String>> {
             Ok(self
                 .objects
                 .lock()
@@ -708,7 +711,10 @@ mod tests {
     #[tokio::test]
     async fn test_search_images_tool() {
         let yaml = b"- base_name: hero_banner\n  hash: ABCDEF1234\n- base_name: avatar\n  hash: 1234567890\n";
-        let state = ServerState::new(MockClient::with_objects(vec![("picture.yml", yaml.to_vec())]));
+        let state = ServerState::new(MockClient::with_objects(vec![(
+            "picture.yml",
+            yaml.to_vec(),
+        )]));
         let req = JsonRpcRequest {
             id: Some(serde_json::json!(3)),
             method: "tools/call".into(),
@@ -742,7 +748,10 @@ mod tests {
             },
         )
         .await;
-        let resources = list_resp.result.unwrap()["resources"].as_array().unwrap().clone();
+        let resources = list_resp.result.unwrap()["resources"]
+            .as_array()
+            .unwrap()
+            .clone();
         assert_eq!(resources.len(), 2);
         assert_eq!(resources[0]["mimeType"], "application/json");
         assert!(resources[0].get("mime_type").is_none());

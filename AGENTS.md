@@ -2,76 +2,19 @@
 
 ## Project structure
 
-Cargo workspace with 3 crates + npm monorepo under `packages/`.
+Cargo workspace with modular crates + npm monorepo under `packages/`.
 
 ```
-Cargo.toml              # virtual workspace
+Cargo.toml              # virtual workspace + [workspace.dependencies]
 crates/
-├── cli/                # image_uploader — CLI + library (src/, tests/)
-│   ├── Cargo.toml
-│   ├── src/
-│   │   ├── main.rs
-│   │   ├── lib.rs
-│   │   ├── bucket_client.rs
-│   │   ├── cli.rs
-│   │   ├── config.rs
-│   │   ├── config_file.rs
-│   │   ├── errors.rs
-│   │   ├── extract.rs        # [[wiki link]] scanner
-│   │   ├── folder.rs
-│   │   ├── hash_utils.rs
-│   │   ├── image.rs
-│   │   ├── image_processor.rs
-│   │   ├── init.rs
-│   │   ├── metadata.rs
-│   │   └── uploader.rs
-│   └── tests/
-│       └── integration.rs
-├── mcp-server/         # image-bucket-mcp — MCP server binary
-│   ├── Cargo.toml
-│   └── src/
-│       ├── main.rs
-│       ├── protocol.rs
-│       └── transport.rs
+├── core/               # image-bucket-core — config, .im.toml, ImageFolder, errors, shared types
+├── transcoder/         # image-bucket-transcoder — Lanczos3 resize, AVIF/WebP encoding, BLAKE3 hashing
+├── uploader/           # image-bucket-uploader — BucketClient/AwsS3Client, metadata, upload, [[wiki link]] extract
+├── svg-sprite/         # image-bucket-svg — SVG sprite sheet generator (parser, normalize, sanitize, watch)
+├── cli/                # image_uploader — thin `im` CLI entrypoint + re-exports
+├── mcp-server/         # image-bucket-mcp — MCP server binary (depends on core + uploader)
+├── tray/               # image-bucket-tray — GPUI system tray GUI
 └── leptos/             # image-bucket-leptos — Leptos WASM crate
-    ├── Cargo.toml
-    └── src/
-        ├── lib.rs
-        ├── client.rs
-        ├── components.rs
-        └── hooks.rs
-packages/
-├── core/               # @image-bucket/core — TS types + URL resolution
-│   ├── package.json
-│   ├── tsconfig.json
-│   └── src/
-│       ├── index.ts
-│       ├── types.ts
-│       └── client.ts
-├── react/              # @image-bucket/react — <Image>, useImage
-│   ├── package.json
-│   ├── tsconfig.json
-│   └── src/
-│       ├── index.ts
-│       ├── ImageClientContext.tsx
-│       ├── Image.tsx
-│       └── useImage.ts
-├── svelte/             # @image-bucket/svelte — <Image>, stores
-│   ├── package.json
-│   ├── tsconfig.json
-│   └── src/
-│       ├── index.ts
-│       ├── client.ts
-│       ├── Image.svelte
-│       └── useImage.ts
-└── solid/              # @image-bucket/solid — <Image>, createImage
-    ├── package.json
-    ├── tsconfig.json
-    └── src/
-        ├── index.tsx
-        ├── ImageClientProvider.tsx
-        ├── Image.tsx
-        └── createImage.ts
 ```
 
 ## Entrypoints
@@ -125,6 +68,8 @@ BLAKE3 → first 6 bytes → Crockford base32 → 10-character string. See `crat
 | `im run --dir .images` | Batch upload with file lifecycle |
 | `im watch --dir .images` | File watcher (2s debounce) |
 | `im extract [paths]` | Scan for [[wiki links]], download to .images/ |
+| `im sprite build [-d svgs] [-f sprite.svg] [--upload]` | Build SVG sprite sheet (optionally upload to S3) |
+| `im sprite watch [-d svgs] [-f sprite.svg]` | Watch SVG directory and rebuild sprite sheet |
 
 ## MCP server
 

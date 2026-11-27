@@ -1,6 +1,5 @@
 use crate::bucket_client::BucketClient;
-use crate::errors::{Error, Result};
-use crate::image::UploadPayload;
+use image_bucket_core::{Error, Result, UploadPayload};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -29,10 +28,7 @@ where
 }
 
 /// Update the picture.yml file with multiple image records in a single read-modify-write.
-pub async fn update_picture_yaml_batch<T>(
-    s3_client: &T,
-    updates: &[(String, String)],
-) -> Result<()>
+pub async fn update_picture_yaml_batch<T>(s3_client: &T, updates: &[(String, String)]) -> Result<()>
 where
     T: BucketClient,
 {

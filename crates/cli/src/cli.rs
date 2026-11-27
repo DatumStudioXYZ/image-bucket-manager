@@ -11,13 +11,12 @@ use notify::RecursiveMode;
 use notify_debouncer_mini::new_debouncer;
 use tokio::task::JoinSet;
 
-use crate::errors::{Error, Result};
-use crate::extract;
 use crate::{
-    BucketClient, BucketConfig, CliOverrides, EnvVars, ImageFolder, OverridePolicy, ResolvedConfig,
-    create_aws_s3_client, delete_image, find_in_dir, is_image_file, parse_file, resolve_config,
-    run_init, upload_image_variants,
+    BucketClient, BucketConfig, CliOverrides, EnvVars, Error, ImageFolder, OverridePolicy,
+    ResolvedConfig, Result, create_aws_s3_client, delete_image, extract, find_in_dir,
+    is_image_file, parse_file, resolve_config, run_init, upload_image_variants,
 };
+use image_bucket_svg::{RunOpts, process_with_opts, watch_with_opts};
 
 #[derive(Parser)]
 #[command(
@@ -106,6 +105,69 @@ pub enum Commands {
         #[arg(short, long, default_value = ".images")]
         output: PathBuf,
     },
+    /// Generate and watch SVG sprite sheets
+    Sprite {
+        #[command(subcommand)]
+        command: SpriteCommands,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum SpriteCommands {
+    /// Build an SVG sprite sheet from a directory of SVG files
+    Build {
+        /// Directory containing input .svg files
+        #[arg(short, long, default_value = "svgs")]
+        directory: String,
+        /// Output sprite sheet file path
+        #[arg(short, long, default_value = "sprite.svg")]
+        file: String,
+        /// Parse/validate without writing output files
+        #[arg(long)]
+        dry_run: bool,
+        /// Treat warnings as errors
+        #[arg(long)]
+        fail_on_warn: bool,
+        /// Suppress non-error output
+        #[arg(long)]
+        quiet: bool,
+        /// Increase verbosity
+        #[arg(long)]
+        verbose: bool,
+        /// Upload the generated sprite sheet to the configured S3 bucket
+        #[arg(long)]
+        upload: bool,
+        /// S3 object key when uploading (defaults to the output filename)
+        #[arg(long)]
+        key: Option<String>,
+    },
+    /// Watch a directory of SVG files and rebuild the sprite sheet on changes
+    Watch {
+        /// Directory containing input .svg files
+        #[arg(short, long, default_value = "svgs")]
+        directory: String,
+        /// Output sprite sheet file path
+        #[arg(short, long, default_value = "sprite.svg")]
+        file: String,
+        /// Use filesystem polling instead of event-based watching
+        #[arg(long)]
+        poll: bool,
+        /// Debounce interval in milliseconds
+        #[arg(long, default_value_t = 300)]
+        debounce_ms: u64,
+        /// Parse/validate without writing output files
+        #[arg(long)]
+        dry_run: bool,
+        /// Treat warnings as errors
+        #[arg(long)]
+        fail_on_warn: bool,
+        /// Suppress non-error output
+        #[arg(long)]
+        quiet: bool,
+        /// Increase verbosity
+        #[arg(long)]
+        verbose: bool,
+    },
 }
 
 /// Dispatch the CLI command to its handler.
@@ -144,6 +206,74 @@ pub async fn dispatch(cli: &Cli) -> Result<()> {
         } => {
             let config = resolve_config_from_cli(cli, Path::new(".")).to_bucket_config();
             run_extract(paths, size, format, output, &config).await
+        }
+        Commands::Sprite { command } => run_sprite(cli, command).await,
+    }
+}
+
+async fn run_sprite(cli: &Cli, command: &SpriteCommands) -> Result<()> {
+    match command {
+        SpriteCommands::Build {
+            directory,
+            file,
+            dry_run,
+            fail_on_warn,
+            quiet,
+            verbose,
+            upload,
+            key,
+        } => {
+            let opts = RunOpts {
+                quiet: *quiet,
+                verbose: *verbose,
+                dry_run: *dry_run,
+                fail_on_warn: *fail_on_warn,
+                debounce_ms: 300,
+                poll: false,
+            };
+            process_with_opts(directory, file, opts)?;
+            if *upload && !*dry_run {
+                let config = resolve_config_from_cli(cli, Path::new(".")).to_bucket_config();
+                let client = create_aws_s3_client(&config).await?;
+                let bytes = std::fs::read(file)?;
+                let s3_key = key.clone().unwrap_or_else(|| {
+                    Path::new(file)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("sprite.svg")
+                        .to_string()
+                });
+                client.upload(&s3_key, bytes).await?;
+                if !*quiet {
+                    println!("Uploaded sprite: {s3_key}");
+                }
+            }
+            Ok(())
+        }
+        SpriteCommands::Watch {
+            directory,
+            file,
+            poll,
+            debounce_ms,
+            dry_run,
+            fail_on_warn,
+            quiet,
+            verbose,
+        } => {
+            let dir = directory.clone();
+            let out = file.clone();
+            let opts = RunOpts {
+                quiet: *quiet,
+                verbose: *verbose,
+                dry_run: *dry_run,
+                fail_on_warn: *fail_on_warn,
+                debounce_ms: *debounce_ms,
+                poll: *poll,
+            };
+            tokio::task::spawn_blocking(move || watch_with_opts(&dir, &out, opts))
+                .await
+                .map_err(|e| Error::SpriteError(format!("Sprite watch task failed: {e}")))??;
+            Ok(())
         }
     }
 }
@@ -352,7 +482,7 @@ fn run_dry_run(cli: &Cli, dir: &Path) -> Result<()> {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
 
-        let dimensions = image::image_dimensions(&entry.path).ok();
+        let dimensions = image_bucket_transcoder::image_dimensions(&entry.path).ok();
         let (width, height) = dimensions.unwrap_or((0, 0));
 
         let sizes = applicable_sizes(width, &resolved.sizes);
@@ -423,8 +553,14 @@ async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
         }
     });
 
+    type UploadJobResult = (
+        crate::ImageEntry,
+        String,
+        Result<(String, crate::UploadPayload)>,
+    );
+
     fn spawn_upload<C: BucketClient + 'static>(
-        jobs: &mut JoinSet<(crate::ImageEntry, String, Result<(String, crate::UploadPayload)>)>,
+        jobs: &mut JoinSet<UploadJobResult>,
         entry: crate::ImageEntry,
         client: Arc<C>,
         sizes: Vec<(String, u32)>,
@@ -440,7 +576,7 @@ async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
                 .iter()
                 .map(|(label, width)| (label.as_str(), *width))
                 .collect();
-            let result = crate::uploader::upload_image_variants_without_catalog(
+            let result = image_bucket_uploader::upload_image_variants_without_catalog(
                 &entry.path,
                 client.as_ref(),
                 &sizes_ref,
@@ -494,7 +630,7 @@ async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
     }
 
     if !catalog_updates.is_empty() {
-        crate::metadata::update_picture_yaml_batch(client.as_ref(), &catalog_updates).await?;
+        image_bucket_uploader::update_picture_yaml_batch(client.as_ref(), &catalog_updates).await?;
     }
 
     batch_spinner_running.store(false, Ordering::Relaxed);
@@ -706,7 +842,7 @@ mod tests {
         async fn upload(&self, key: &str, data: Vec<u8>) -> Result<()> {
             let calls = self.upload_calls.fetch_add(1, Ordering::SeqCst) + 1;
             if calls > self.fail_after {
-                return Err(crate::errors::Error::Other("mock upload failure".into()));
+                return Err(Error::Other("mock upload failure".into()));
             }
             self.objects
                 .lock()

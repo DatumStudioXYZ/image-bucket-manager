@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::bucket_client::BucketClient;
-use crate::errors::Result;
+use image_bucket_core::Result;
 
 pub const TEXT_EXTENSIONS: &[&str] = &[
     "md",
@@ -104,8 +104,7 @@ fn is_safe_base_name(base_name: &str) -> bool {
     if path.is_absolute() {
         return false;
     }
-    path.components()
-        .all(|c| matches!(c, Component::Normal(_)))
+    path.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
 /// Recursively collect text files from the given paths.

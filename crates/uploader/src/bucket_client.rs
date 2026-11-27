@@ -1,11 +1,17 @@
-use crate::{config::BucketConfig, errors::Result};
 use aws_sdk_s3::{
     config::Credentials,
     primitives::ByteStream,
     {Client, config::Region},
 };
+use aws_smithy_types::error::display::DisplayErrorContext;
+use image_bucket_core::{BucketConfig, Error, Result};
+use std::error::Error as StdError;
 use std::future::Future;
 use std::time::Duration;
+
+fn s3_err<E: StdError + 'static>(e: E) -> Error {
+    Error::S3Error(DisplayErrorContext(e).to_string())
+}
 
 const MAX_ATTEMPTS: u32 = 5;
 
@@ -71,7 +77,7 @@ impl BucketClient for AwsS3Client {
                 .send()
                 .await
                 .map(|_| ())
-                .map_err(Into::into)
+                .map_err(s3_err)
         })
         .await?;
         Ok(())
@@ -95,7 +101,7 @@ impl BucketClient for AwsS3Client {
                 .send()
                 .await
                 .map(|_| true)
-                .map_err(Into::into)
+                .map_err(s3_err)
         })
         .await
         {
@@ -104,7 +110,7 @@ impl BucketClient for AwsS3Client {
                 if e.to_string().contains("NotFound") {
                     Ok(false)
                 } else {
-                    Err(e.into())
+                    Err(e)
                 }
             }
         }
@@ -128,16 +134,21 @@ impl BucketClient for AwsS3Client {
                 .bucket(&self.bucket)
                 .key(key)
                 .send()
-                .await?;
-            let data = output.body.collect().await?;
-            Ok::<Vec<u8>, crate::errors::Error>(data.into_bytes().to_vec())
+                .await
+                .map_err(s3_err)?;
+            let data = output
+                .body
+                .collect()
+                .await
+                .map_err(|e| Error::S3Error(DisplayErrorContext(e).to_string()))?;
+            Ok::<Vec<u8>, Error>(data.into_bytes().to_vec())
         })
         .await
         {
             Ok(data) => Ok(Some(data)),
             Err(e) => {
                 let missing = e.to_string().contains("NoSuchKey");
-                if missing { Ok(None) } else { Err(e.into()) }
+                if missing { Ok(None) } else { Err(e) }
             }
         }
     }
@@ -160,7 +171,7 @@ impl BucketClient for AwsS3Client {
                 .send()
                 .await
                 .map(|_| ())
-                .map_err(Into::into)
+                .map_err(s3_err)
         })
         .await?;
         Ok(())
@@ -192,7 +203,7 @@ impl BucketClient for AwsS3Client {
                     if let Some(t) = token {
                         req = req.continuation_token(t);
                     }
-                    req.send().await.map_err(Into::into)
+                    req.send().await.map_err(s3_err)
                 }
             })
             .await?;
@@ -253,7 +264,7 @@ where
     Err(last_error.expect("retry loop always records its final transient error"))
 }
 
-fn is_transient(error: &crate::errors::Error) -> bool {
+fn is_transient(error: &Error) -> bool {
     let message = error.to_string().to_ascii_lowercase();
     [
         "connection reset",
@@ -315,7 +326,7 @@ pub async fn create_aws_s3_client(s3_config: &BucketConfig) -> Result<AwsS3Clien
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::BucketConfig;
+    use image_bucket_core::BucketConfig;
 
     #[tokio::test]
     async fn test_create_aws_s3_client_from_config() {

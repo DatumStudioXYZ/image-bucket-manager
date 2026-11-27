@@ -6,9 +6,10 @@ mod transport;
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
-use image_uploader::{
-    CliOverrides, EnvVars, create_aws_s3_client, find_in_dir, parse_file, resolve_config,
+use image_bucket_core::{
+    CliOverrides, EnvVars, ResolvedConfig, find_in_dir, parse_file, resolve_config,
 };
+use image_bucket_uploader::create_aws_s3_client;
 
 use crate::protocol::ServerState;
 use crate::transport::{run_http_transport, run_stdio_transport};
@@ -73,7 +74,7 @@ fn report_transport_error(context: &str, err: &(dyn std::error::Error + Send + S
     std::process::exit(1);
 }
 
-fn resolve_config_from_dir(dir: &Path) -> image_uploader::ResolvedConfig {
+fn resolve_config_from_dir(dir: &Path) -> ResolvedConfig {
     let cli_overrides = CliOverrides {
         bucket: None,
         access_key: None,

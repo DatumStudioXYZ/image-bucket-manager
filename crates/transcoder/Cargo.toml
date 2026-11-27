@@ -1,0 +1,13 @@
+[package]
+name = "image-bucket-transcoder"
+version = "0.0.0-alpha1"
+edition.workspace = true
+description = "Image resizing, AVIF/WebP transcoding, and BLAKE3 hashing for image-bucket-manager"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+image-bucket-core = { path = "../core" }
+base32.workspace = true
+blake3.workspace = true
+image.workspace = true

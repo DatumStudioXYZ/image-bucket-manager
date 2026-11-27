@@ -2,8 +2,7 @@ use std::path::PathBuf;
 
 use dialoguer::{Confirm, Input, Select};
 
-use crate::config_file::{AiConfig, FileConfig, SizeEntry};
-use crate::errors::{Error, Result};
+use image_bucket_core::{AiConfig, Error, FileConfig, Result, SizeEntry};
 
 /// Interactively create a `.im.toml` configuration file.
 ///

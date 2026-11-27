@@ -1,0 +1,16 @@
+[package]
+name = "image-bucket-core"
+version = "0.0.0-alpha1"
+edition.workspace = true
+description = "Core configuration, folder management, and shared types for image-bucket-manager"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

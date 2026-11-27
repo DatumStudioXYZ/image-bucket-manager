@@ -1,7 +1,3 @@
-use aws_smithy_runtime_api::client::result::SdkError;
-use aws_smithy_runtime_api::http::Response;
-use aws_smithy_types::error::display::DisplayErrorContext;
-use image::error::ImageError;
 use serde_json::Error as SerdeJsonError;
 use serde_yaml::Error as SerdeYamlError;
 use std::error::Error as StdError;
@@ -24,6 +20,8 @@ pub enum Error {
     YamlError(String),
     /// An error occurred during image processing.
     ImageError(String),
+    /// An error occurred during SVG sprite generation.
+    SpriteError(String),
     /// A configuration error occurred.
     ConfigError(String),
     /// A generic error.
@@ -38,6 +36,7 @@ impl fmt::Display for Error {
             Self::SerializationError(e) => write!(f, "Serialization error: {e}"),
             Self::YamlError(e) => write!(f, "YAML error: {e}"),
             Self::ImageError(e) => write!(f, "Image error: {e}"),
+            Self::SpriteError(e) => write!(f, "Sprite error: {e}"),
             Self::ConfigError(e) => write!(f, "Config error: {e}"),
             Self::Other(e) => write!(f, "Other error: {e}"),
         }
@@ -49,12 +48,6 @@ impl StdError for Error {}
 impl From<IoError> for Error {
     fn from(e: IoError) -> Self {
         Self::IoError(e.to_string())
-    }
-}
-
-impl From<ImageError> for Error {
-    fn from(e: ImageError) -> Self {
-        Self::ImageError(e.to_string())
     }
 }
 
@@ -70,27 +63,9 @@ impl From<SerdeYamlError> for Error {
     }
 }
 
-impl From<aws_sdk_s3::Error> for Error {
-    fn from(e: aws_sdk_s3::Error) -> Self {
-        Self::S3Error(DisplayErrorContext(e).to_string())
-    }
-}
-
-impl<T: StdError + Send + Sync + 'static> From<SdkError<T, Response>> for Error {
-    fn from(e: SdkError<T, Response>) -> Self {
-        Self::S3Error(DisplayErrorContext(e).to_string())
-    }
-}
-
 impl From<toml::de::Error> for Error {
     fn from(e: toml::de::Error) -> Self {
         Self::ConfigError(e.to_string())
-    }
-}
-
-impl From<aws_sdk_s3::primitives::ByteStreamError> for Error {
-    fn from(e: aws_sdk_s3::primitives::ByteStreamError) -> Self {
-        Self::S3Error(DisplayErrorContext(e).to_string())
     }
 }
 

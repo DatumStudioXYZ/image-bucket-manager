@@ -1,0 +1,16 @@
+[package]
+name = "image-bucket-svg"
+version = "0.0.0-alpha1"
+edition.workspace = true
+description = "SVG sprite sheet generator library for image-bucket-manager"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+image-bucket-core = { path = "../core" }
+notify.workspace = true
+tracing.workspace = true
+winnow.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
