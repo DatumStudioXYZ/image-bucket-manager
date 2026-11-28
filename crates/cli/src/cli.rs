@@ -21,6 +21,7 @@ use image_bucket_svg::{RunOpts, process_with_opts, watch_with_opts};
 #[derive(Parser)]
 #[command(
     name = "im",
+    version,
     about = "Upload and manage images in S3-compatible buckets"
 )]
 pub struct Cli {
@@ -179,22 +180,24 @@ pub enum SpriteCommands {
 pub async fn dispatch(cli: &Cli) -> Result<()> {
     match &cli.command {
         Commands::Add { paths } => {
-            let resolved = resolve_config_from_cli(cli, Path::new("."));
+            let resolved = resolve_config_from_cli(cli, Path::new("."))?;
+            resolved.validate_s3()?;
             run_add(paths, &resolved).await
         }
         Commands::List { prefix } => {
-            let config = resolve_config_from_cli(cli, Path::new(".")).to_bucket_config();
+            let resolved = resolve_config_from_cli(cli, Path::new("."))?;
+            resolved.validate_s3()?;
+            let config = resolved.to_bucket_config();
             run_list(prefix.as_deref(), &config).await
         }
         Commands::Delete { base_name } | Commands::Remove { base_name } => {
-            let config = resolve_config_from_cli(cli, Path::new(".")).to_bucket_config();
+            let resolved = resolve_config_from_cli(cli, Path::new("."))?;
+            resolved.validate_s3()?;
+            let config = resolved.to_bucket_config();
             run_delete(base_name, &config).await
         }
         Commands::Init => run_init(),
-        Commands::ConfigCheck { dir } => {
-            run_config_check(cli, dir);
-            Ok(())
-        }
+        Commands::ConfigCheck { dir } => run_config_check(cli, dir),
         Commands::DryRun { dir } => run_dry_run(cli, dir),
         Commands::Run { dir } => run_run(cli, dir).await,
         Commands::Watch { dir } => run_watch(cli, dir).await,
@@ -204,7 +207,9 @@ pub async fn dispatch(cli: &Cli) -> Result<()> {
             format,
             output,
         } => {
-            let config = resolve_config_from_cli(cli, Path::new(".")).to_bucket_config();
+            let resolved = resolve_config_from_cli(cli, Path::new("."))?;
+            resolved.validate_s3()?;
+            let config = resolved.to_bucket_config();
             run_extract(paths, size, format, output, &config).await
         }
         Commands::Sprite { command } => run_sprite(cli, command).await,
@@ -233,7 +238,9 @@ async fn run_sprite(cli: &Cli, command: &SpriteCommands) -> Result<()> {
             };
             process_with_opts(directory, file, opts)?;
             if *upload && !*dry_run {
-                let config = resolve_config_from_cli(cli, Path::new(".")).to_bucket_config();
+                let resolved = resolve_config_from_cli(cli, Path::new("."))?;
+                resolved.validate_s3()?;
+                let config = resolved.to_bucket_config();
                 let client = create_aws_s3_client(&config).await?;
                 let bytes = std::fs::read(file)?;
                 let s3_key = key.clone().unwrap_or_else(|| {
@@ -304,7 +311,7 @@ where
     result
 }
 
-fn resolve_config_from_cli(cli: &Cli, dir: &Path) -> ResolvedConfig {
+fn resolve_config_from_cli(cli: &Cli, dir: &Path) -> Result<ResolvedConfig> {
     let cli_overrides = CliOverrides {
         bucket: cli.bucket.clone(),
         access_key: cli.access_key.clone(),
@@ -315,8 +322,11 @@ fn resolve_config_from_cli(cli: &Cli, dir: &Path) -> ResolvedConfig {
     };
     let env = EnvVars::from_env();
     let file_path = find_in_dir(dir).or_else(|| find_in_dir(Path::new(".")));
-    let file = file_path.as_ref().and_then(|p| parse_file(p).ok());
-    resolve_config(&cli_overrides, file.as_ref(), &env)
+    let file = match file_path.as_ref() {
+        Some(p) => Some(parse_file(p)?),
+        None => None,
+    };
+    Ok(resolve_config(&cli_overrides, file.as_ref(), &env))
 }
 
 async fn run_add(paths: &[PathBuf], resolved: &ResolvedConfig) -> Result<()> {
@@ -383,8 +393,8 @@ async fn run_delete(base_name: &str, config: &BucketConfig) -> Result<()> {
     Ok(())
 }
 
-fn run_config_check(cli: &Cli, dir: &Path) {
-    let resolved = resolve_config_from_cli(cli, dir);
+fn run_config_check(cli: &Cli, dir: &Path) -> Result<()> {
+    let resolved = resolve_config_from_cli(cli, dir)?;
     let file_path = find_in_dir(dir);
 
     println!("Config check for: {}", dir.display());
@@ -429,10 +439,11 @@ fn run_config_check(cli: &Cli, dir: &Path) {
     } else {
         println!("  ai:           (not configured)");
     }
+    Ok(())
 }
 
 fn run_dry_run(cli: &Cli, dir: &Path) -> Result<()> {
-    let resolved = resolve_config_from_cli(cli, dir);
+    let resolved = resolve_config_from_cli(cli, dir)?;
     let folder = ImageFolder::new(dir.to_path_buf());
 
     if !dir.exists() {
@@ -511,7 +522,8 @@ fn run_dry_run(cli: &Cli, dir: &Path) -> Result<()> {
 }
 
 async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
-    let resolved = resolve_config_from_cli(cli, dir);
+    let resolved = resolve_config_from_cli(cli, dir)?;
+    resolved.validate_s3()?;
     let bucket_config = resolved.to_bucket_config();
     println!("Connecting to {}...", resolved.endpoint);
     let client = with_spinner("Connecting to bucket", create_aws_s3_client(&bucket_config)).await?;
@@ -645,7 +657,8 @@ async fn run_run(cli: &Cli, dir: &Path) -> Result<()> {
 }
 
 async fn run_watch(cli: &Cli, dir: &Path) -> Result<()> {
-    let resolved = resolve_config_from_cli(cli, dir);
+    let resolved = resolve_config_from_cli(cli, dir)?;
+    resolved.validate_s3()?;
     let bucket_config = resolved.to_bucket_config();
     let client = create_aws_s3_client(&bucket_config).await?;
     let folder = ImageFolder::new(dir.to_path_buf());

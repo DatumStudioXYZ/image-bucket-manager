@@ -10,4 +10,12 @@ repository.workspace = true
 image-bucket-core = { path = "../core" }
 base32.workspace = true
 blake3.workspace = true
+bytemuck.workspace = true
+fast_image_resize.workspace = true
 image.workspace = true
+pollster.workspace = true
+ravif.workspace = true
+rgb.workspace = true
+tracing.workspace = true
+webp.workspace = true
+wgpu.workspace = true

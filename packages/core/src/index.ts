@@ -4,4 +4,6 @@ export type {
   ImageClientConfig,
   ImageInfo,
   ImageMetadata,
+  PictureSource,
+  StaticManifest,
 } from "./types.js";

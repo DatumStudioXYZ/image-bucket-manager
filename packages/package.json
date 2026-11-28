@@ -1,0 +1,13 @@
+{
+  "name": "image-bucket-packages",
+  "private": true,
+  "workspaces": [
+    "core",
+    "react",
+    "solid",
+    "svelte"
+  ],
+  "scripts": {
+    "build": "npm run build -w @image-bucket/core && npm run build -w @image-bucket/react && npm run build -w @image-bucket/solid && npm run build -w @image-bucket/svelte"
+  }
+}

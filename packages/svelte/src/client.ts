@@ -1,10 +1,11 @@
 import { writable, type Writable } from "svelte/store";
-import { ImageClient } from "@image-bucket/core";
+import { ImageClient, type ImageClientConfig } from "@image-bucket/core";
 
 let currentClient: Writable<ImageClient | null> = writable(null);
 
-export function setClient(baseUrl: string) {
-  currentClient.set(new ImageClient({ baseUrl }));
+export function setClient(config: string | ImageClientConfig) {
+  const resolved = typeof config === "string" ? { baseUrl: config } : config;
+  currentClient.set(new ImageClient(resolved));
 }
 
 export function getClient(): ImageClient {

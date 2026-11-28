@@ -177,40 +177,56 @@ pub async fn delete_image(s3_client: &impl BucketClient, base_name: &str) -> Res
     Ok(())
 }
 
-/// Process images to different formats and sizes, upload them, and return image details
+/// Process images to different formats and sizes in parallel, upload them, and return image details
 async fn process_and_upload_images<T: BucketClient>(
     s3_client: &T,
     original_image: &DynamicImage,
     base_name: &str,
     sizes: &[(&str, u32, u32)],
 ) -> Result<Vec<ImageDetail>> {
-    let mut all_images = Vec::new();
+    use rayon::prelude::*;
 
-    for &(size_name, width, height) in sizes {
-        // Resize image if needed
-        let resized = image_processor::resize_image(original_image, width, height);
+    let owned_image = original_image.clone();
+    let owned_base = base_name.to_string();
+    let owned_sizes: Vec<(String, u32, u32)> = sizes
+        .iter()
+        .map(|&(name, w, h)| (name.to_string(), w, h))
+        .collect();
 
-        // Convert to different formats
-        let avif_data = image_processor::to_avif(&resized)?;
-        let webp_data = image_processor::to_webp(&resized)?;
+    let encoded_variants = tokio::task::spawn_blocking(move || {
+        owned_sizes
+            .par_iter()
+            .map(|(size_name, width, height)| {
+                let resized = image_processor::resize_image(&owned_image, *width, *height);
+                let (avif_res, webp_res) = rayon::join(
+                    || image_processor::to_avif(&resized),
+                    || image_processor::to_webp(&resized),
+                );
+                let avif_data = avif_res?;
+                let webp_data = webp_res?;
+                let avif_key = format!("{owned_base}-{size_name}.avif");
+                let webp_key = format!("{owned_base}-{size_name}.webp");
+                Ok::<_, Error>((size_name.clone(), avif_key, avif_data, webp_key, webp_data))
+            })
+            .collect::<Result<Vec<_>>>()
+    })
+    .await
+    .map_err(|e| Error::Other(format!("Image encoding task failed: {e}")))??;
 
-        // Create keys for the different formats
-        let avif_key = format!("{base_name}-{size_name}.avif");
-        let webp_key = format!("{base_name}-{size_name}.webp");
+    let mut all_images = Vec::with_capacity(encoded_variants.len() * 2);
 
-        // Upload AVIF format
+    for (size_name, avif_key, avif_data, webp_key, webp_data) in encoded_variants {
         s3_client.upload(&avif_key, avif_data).await?;
         all_images.push(ImageDetail {
             key: avif_key,
-            size: size_name.to_string(),
+            size: size_name.clone(),
             format: "avif".to_string(),
         });
 
-        // Upload WebP format
         s3_client.upload(&webp_key, webp_data).await?;
         all_images.push(ImageDetail {
             key: webp_key,
-            size: size_name.to_string(),
+            size: size_name,
             format: "webp".to_string(),
         });
     }

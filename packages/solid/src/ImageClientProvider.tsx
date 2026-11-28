@@ -6,11 +6,15 @@ const ImageClientContext = createContext<ImageClient>();
 export function ImageClientProvider(
   props: ImageClientConfig & { children: JSX.Element },
 ) {
-  const { baseUrl, children } = props;
-  const client = new ImageClient({ baseUrl });
+  const client = new ImageClient({
+    baseUrl: props.baseUrl,
+    manifest: props.manifest,
+    defaultSize: props.defaultSize,
+    defaultFormat: props.defaultFormat,
+  });
   return (
     <ImageClientContext.Provider value={client}>
-      {children}
+      {props.children}
     </ImageClientContext.Provider>
   );
 }

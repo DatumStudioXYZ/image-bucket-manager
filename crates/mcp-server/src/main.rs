@@ -17,6 +17,7 @@ use crate::transport::{run_http_transport, run_stdio_transport};
 #[derive(Parser)]
 #[command(
     name = "image-bucket-mcp",
+    version,
     about = "MCP server for image bucket access"
 )]
 struct Cli {
@@ -37,7 +38,17 @@ struct Cli {
 async fn main() {
     let cli = Cli::parse();
 
-    let resolved = resolve_config_from_dir(&cli.dir);
+    let resolved = match resolve_config_from_dir(&cli.dir) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(e) = resolved.validate_s3() {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
     let bucket_config = resolved.to_bucket_config();
     let client = match create_aws_s3_client(&bucket_config).await {
         Ok(c) => c,
@@ -74,7 +85,7 @@ fn report_transport_error(context: &str, err: &(dyn std::error::Error + Send + S
     std::process::exit(1);
 }
 
-fn resolve_config_from_dir(dir: &Path) -> ResolvedConfig {
+fn resolve_config_from_dir(dir: &Path) -> image_bucket_core::Result<ResolvedConfig> {
     let cli_overrides = CliOverrides {
         bucket: None,
         access_key: None,
@@ -85,6 +96,9 @@ fn resolve_config_from_dir(dir: &Path) -> ResolvedConfig {
     };
     let env = EnvVars::from_env();
     let file_path = find_in_dir(dir);
-    let file = file_path.as_ref().and_then(|p| parse_file(p).ok());
-    resolve_config(&cli_overrides, file.as_ref(), &env)
+    let file = match file_path.as_ref() {
+        Some(p) => Some(parse_file(p)?),
+        None => None,
+    };
+    Ok(resolve_config(&cli_overrides, file.as_ref(), &env))
 }

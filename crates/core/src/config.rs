@@ -271,6 +271,32 @@ pub struct ResolvedConfig {
 }
 
 impl ResolvedConfig {
+    /// Validate that required S3 settings (`bucket`, `access_key`, `secret_key`) are present.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::ConfigError`] listing any missing fields.
+    pub fn validate_s3(&self) -> crate::Result<()> {
+        let mut missing = Vec::new();
+        if self.bucket.trim().is_empty() {
+            missing.push("bucket (IMAGE_BUCKET or .im.toml)");
+        }
+        if self.access_key.trim().is_empty() {
+            missing.push("access_key (AWS_ACCESS_KEY_ID)");
+        }
+        if self.secret_key.trim().is_empty() {
+            missing.push("secret_key (AWS_SECRET_ACCESS_KEY)");
+        }
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(crate::Error::ConfigError(format!(
+                "Missing required S3 configuration: {}. Run `im init` or pass CLI flags / environment variables.",
+                missing.join(", ")
+            )))
+        }
+    }
+
     /// Convert to a `BucketConfig` for creating an S3 client.
     #[must_use]
     pub fn to_bucket_config(&self) -> BucketConfig {

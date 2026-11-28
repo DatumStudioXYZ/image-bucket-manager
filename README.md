@@ -118,3 +118,46 @@ let client = create_aws_s3_client(&config).await?;
 let (uploaded, failed) = run_batch(".images", &client, &[("large", 1024)]).await?;
 println!("Uploaded {uploaded}, failed {failed}");
 ```
+
+## MCP Server
+
+`image-bucket-mcp` exposes your bucket catalog, metadata, wiki-link resolution, and downloads over MCP (`stdio`, `http`, or `both`).
+
+Add it to your MCP client config (Claude Desktop, Cursor, Antigravity, etc.):
+
+```json
+{
+  "mcpServers": {
+    "image-bucket": {
+      "command": "image-bucket-mcp",
+      "args": ["--transport", "stdio", "--dir", "/path/to/your/project"],
+      "env": {
+        "IMAGE_BUCKET": "my-bucket",
+        "AWS_ACCESS_KEY_ID": "your-access-key",
+        "AWS_SECRET_ACCESS_KEY": "your-secret-key",
+        "AWS_REGION": "auto",
+        "S3_ENDPOINT": "https://s3.custom.com"
+      }
+    }
+  }
+}
+```
+
+If `.im.toml` is already in `--dir`, you only need the credentials in `env`.
+
+## Frontend SDKs (Static-First)
+
+`@image-bucket/core` (plus `@image-bucket/react`, `@image-bucket/solid`, `@image-bucket/svelte`) supports passing a build-time `manifest` so URLs, `<picture>` sources, and metadata resolve synchronously with zero runtime lookups:
+
+```tsx
+import { ImageClientProvider, Image } from "@image-bucket/react";
+import manifest from "./image-manifest.json";
+
+export function App() {
+  return (
+    <ImageClientProvider baseUrl="https://images.example.com" manifest={manifest}>
+      <Image base="hero" size="large" formats={["avif", "webp"]} alt="Hero" />
+    </ImageClientProvider>
+  );
+}
+```

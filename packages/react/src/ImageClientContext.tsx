@@ -1,13 +1,19 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { ImageClient, type ImageClientConfig } from "@image-bucket/core";
 
 const ImageClientContext = createContext<ImageClient | null>(null);
 
 export function ImageClientProvider({
   children,
-  ...config
+  baseUrl,
+  manifest,
+  defaultSize,
+  defaultFormat,
 }: ImageClientConfig & { children: ReactNode }) {
-  const client = new ImageClient(config);
+  const client = useMemo(
+    () => new ImageClient({ baseUrl, manifest, defaultSize, defaultFormat }),
+    [baseUrl, manifest, defaultSize, defaultFormat],
+  );
   return (
     <ImageClientContext.Provider value={client}>
       {children}
