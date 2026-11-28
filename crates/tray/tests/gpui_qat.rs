@@ -56,9 +56,8 @@ async fn qat_mixed_batch_upload_end_to_end(cx: &mut TestAppContext) {
     write_test_svg(&svg2_path, "#22c55e");
 
     let backend = InMemoryBucketBackend::new();
-    let app_state = cx.new(|_| {
-        AppState::with_backend(Arc::new(backend.clone()), vec![test_profile()])
-    });
+    let app_state =
+        cx.new(|_| AppState::with_backend(Arc::new(backend.clone()), vec![test_profile()]));
     cx.update(|cx| {
         cx.set_global(GlobalAppState(app_state.clone()));
     });
@@ -79,18 +78,26 @@ async fn qat_mixed_batch_upload_end_to_end(cx: &mut TestAppContext) {
     });
 
     // Verify all originals were uploaded
-    assert!(backend
-        .get_stored_object("qat-bucket", "uploads/originals/report.pdf")
-        .is_some());
-    assert!(backend
-        .get_stored_object("qat-bucket", "uploads/originals/hero.png")
-        .is_some());
-    assert!(backend
-        .get_stored_object("qat-bucket", "uploads/originals/icon-search.svg")
-        .is_some());
-    assert!(backend
-        .get_stored_object("qat-bucket", "uploads/originals/icon-upload.svg")
-        .is_some());
+    assert!(
+        backend
+            .get_stored_object("qat-bucket", "uploads/originals/report.pdf")
+            .is_some()
+    );
+    assert!(
+        backend
+            .get_stored_object("qat-bucket", "uploads/originals/hero.png")
+            .is_some()
+    );
+    assert!(
+        backend
+            .get_stored_object("qat-bucket", "uploads/originals/icon-search.svg")
+            .is_some()
+    );
+    assert!(
+        backend
+            .get_stored_object("qat-bucket", "uploads/originals/icon-upload.svg")
+            .is_some()
+    );
 
     // Verify responsive AVIF/WebP derivatives (480w and 960w exist; 1440w skipped for 1000px image)
     for key in [
@@ -145,9 +152,8 @@ async fn qat_partial_derivative_failure_and_targeted_retry(cx: &mut TestAppConte
     let backend = InMemoryBucketBackend::new();
     backend.fail_upload_once("uploads/derivatives/banner/banner-960w.webp");
 
-    let app_state = cx.new(|_| {
-        AppState::with_backend(Arc::new(backend.clone()), vec![test_profile()])
-    });
+    let app_state =
+        cx.new(|_| AppState::with_backend(Arc::new(backend.clone()), vec![test_profile()]));
     cx.update(|cx| {
         cx.set_global(GlobalAppState(app_state.clone()));
     });
@@ -182,9 +188,11 @@ async fn qat_partial_derivative_failure_and_targeted_retry(cx: &mut TestAppConte
         assert_eq!(s.queue_summary(), (1, 1, 0));
         assert_eq!(s.jobs[0].overall_status(), JobStatus::Done);
     });
-    assert!(backend
-        .get_stored_object("qat-bucket", "uploads/derivatives/banner/banner-960w.webp")
-        .is_some());
+    assert!(
+        backend
+            .get_stored_object("qat-bucket", "uploads/derivatives/banner/banner-960w.webp")
+            .is_some()
+    );
 }
 
 #[gpui::test]
@@ -196,9 +204,8 @@ async fn qat_assets_tab_refresh_and_error_handling(cx: &mut TestAppContext) {
     write_test_svg(&svg_path, "#f59e0b");
 
     let backend = InMemoryBucketBackend::new();
-    let app_state = cx.new(|_| {
-        AppState::with_backend(Arc::new(backend.clone()), vec![test_profile()])
-    });
+    let app_state =
+        cx.new(|_| AppState::with_backend(Arc::new(backend.clone()), vec![test_profile()]));
     cx.update(|cx| {
         cx.set_global(GlobalAppState(app_state.clone()));
     });
@@ -246,9 +253,8 @@ async fn qat_assets_tab_refresh_and_error_handling(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn qat_settings_connection_test_ok_and_failed(cx: &mut TestAppContext) {
     let backend = InMemoryBucketBackend::new();
-    let app_state = cx.new(|_| {
-        AppState::with_backend(Arc::new(backend.clone()), vec![test_profile()])
-    });
+    let app_state =
+        cx.new(|_| AppState::with_backend(Arc::new(backend.clone()), vec![test_profile()]));
     cx.update(|cx| {
         cx.set_global(GlobalAppState(app_state.clone()));
     });

@@ -12,7 +12,9 @@ use image_bucket_svg::{RunOpts, process_with_opts};
 use image_bucket_transcoder::{DynamicImage, resize_image, to_avif, to_webp};
 use image_bucket_uploader::{AwsS3Client, BucketClient, PictureRecord, create_aws_s3_client};
 
-use crate::model::{AssetOriginal, AssetSprite, AssetVariant, BucketAssets, BucketProfile, FileKind};
+use crate::model::{
+    AssetOriginal, AssetSprite, AssetVariant, BucketAssets, BucketProfile, FileKind,
+};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -192,7 +194,12 @@ impl StorageClient for InMemoryStorageClient {
 
     fn list_objects<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<String>, String>> {
         Box::pin(async move {
-            if self.fail_list_buckets.lock().unwrap().contains(&self.bucket) {
+            if self
+                .fail_list_buckets
+                .lock()
+                .unwrap()
+                .contains(&self.bucket)
+            {
                 return Err(format!("403 AccessDenied listing bucket {}", self.bucket));
             }
             let keys = self
@@ -438,10 +445,7 @@ pub fn parse_bucket_assets(keys: Vec<String>, prefix: Option<&str>) -> BucketAss
             continue;
         }
 
-        let name = rel
-            .strip_prefix("originals/")
-            .unwrap_or(rel)
-            .to_string();
+        let name = rel.strip_prefix("originals/").unwrap_or(rel).to_string();
         if name.is_empty() || name.ends_with('/') {
             continue;
         }

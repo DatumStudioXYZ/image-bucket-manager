@@ -147,10 +147,7 @@ impl AppState {
             let job_id = self.next_id;
 
             let derivatives = if kind == FileKind::Raster {
-                let source_width = image_dimensions(&path)
-                    .ok()
-                    .map(|(w, _)| w)
-                    .unwrap_or(2400);
+                let source_width = image_dimensions(&path).ok().map(|(w, _)| w).unwrap_or(2400);
                 build_raster_derivatives(&stem, &bucket, source_width, &mut self.next_id)
             } else {
                 Vec::new()
@@ -534,12 +531,7 @@ impl AppState {
         let Some(job) = self.jobs.iter().find(|j| j.id == job_id).cloned() else {
             return;
         };
-        let Some(deriv) = job
-            .derivatives
-            .iter()
-            .find(|d| d.id == output_id)
-            .cloned()
-        else {
+        let Some(deriv) = job.derivatives.iter().find(|d| d.id == output_id).cloned() else {
             return;
         };
         let Some(profile) = self.bucket_by_id(job.destination_id).cloned() else {
@@ -717,10 +709,7 @@ impl AppState {
     }
 
     fn record_completed_job(&mut self, job: &FileJob) {
-        let entry = self
-            .assets_by_bucket
-            .entry(job.destination_id)
-            .or_default();
+        let entry = self.assets_by_bucket.entry(job.destination_id).or_default();
         if entry.originals.iter().any(|o| o.key == job.original_key) {
             return;
         }
@@ -890,10 +879,7 @@ impl AppState {
                     match runtime.block_on(client.list_objects(prefix)) {
                         Ok(keys) => {
                             let ms = start.elapsed().as_millis();
-                            TestOutcome::Ok(format!(
-                                "Connected ({ms} ms · {} objects)",
-                                keys.len()
-                            ))
+                            TestOutcome::Ok(format!("Connected ({ms} ms · {} objects)", keys.len()))
                         }
                         Err(e) => TestOutcome::Failed(e),
                     }

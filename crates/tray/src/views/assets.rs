@@ -31,28 +31,25 @@ pub fn render_assets_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> i
                         .child(format!("Browse-only · {}", bucket.bucket_name)),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .id("assets-refresh")
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(rgb(BG_ELEVATED))
-                                .border_1()
-                                .border_color(rgb(BORDER))
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.state.update(cx, |s, cx| {
-                                        s.refresh_assets(cx);
-                                    });
-                                }))
-                                .child("Refresh"),
-                        ),
+                    div().flex().gap_1p5().child(
+                        div()
+                            .id("assets-refresh")
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(BG_ELEVATED))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.state.update(cx, |s, cx| {
+                                    s.refresh_assets(cx);
+                                });
+                            }))
+                            .child("Refresh"),
+                    ),
                 ),
         )
         // Load error banner
