@@ -131,3 +131,35 @@
 - **`@image-bucket/solid`** (`packages/solid/`): `<ImageClientProvider>`, `<Image base="..." />`, `createImage()` primitive using Solid signals and resources.
 
 - **`image-bucket-leptos`** (`crates/leptos/`): Rust WASM crate providing `<ImageClientProvider base_url="...">`, `<Image base="..." />`, and `use_image()` hook — makes direct HTTP requests via `gloo-net` to the public bucket URL.
+
+---
+
+## Phase 9 — Hardening, Workspace Modularization & SVG Sprites
+
+**Why:** As the project expanded to include a CLI, MCP server, and GUI tray app, keeping all logic inside `crates/cli` created tight coupling. The codebase also needed stricter lint/error-handling hygiene and integrated SVG sprite sheet generation.
+
+**How:**
+
+- **Error handling & lint cleanup** (`8fb598a`, `2ce2737`): Replaced `unwrap()` calls with proper error propagation (and `expect()` in tests) and resolved Clippy `pedantic`, `nursery`, and `cargo` lints workspace-wide.
+
+- **Upload observability & audit fixes** (`83fddf2`, `fdcac1c`): Improved image upload processing and observability, fixed audit issues, expanded test coverage, and introduced the initial `crates/tray` GPUI crate and assets.
+
+- **Modular workspace crates** (`87a3bb9`): Split shared functionality out of `crates/cli` into focused crates — `crates/core` (`image-bucket-core`), `crates/transcoder` (`image-bucket-transcoder`), and `crates/uploader` (`image-bucket-uploader`) — leaving `crates/cli` as a thin `im` entrypoint with re-exports.
+
+- **SVG sprite integration** (`87a3bb9`): Added `crates/svg-sprite` (`image-bucket-svg`) for parsing, normalizing, sanitizing, and watching SVGs, exposed via `im sprite build [--upload]` and `im sprite watch`.
+
+---
+
+## Phase 10 — GPUI Tray App, GPU Transcoding, Static-First SDKs & CI/Release (`v0.1.0-alpha-0`)
+
+**Why:** Needed a functional desktop tray experience backed by the real bucket manager, faster transcoding, simpler static-first frontend SDK usage, and automated CI/release builds for macOS and Windows.
+
+**How:**
+
+- **GPUI tray app wiring & QAT** (`e5eb885`, `d4dde2f`): Connected the `crates/tray` GPUI frontend (`assets`, `upload`, and `settings` views) to the bucket manager backend (`backend.rs`, `state.rs`) and added GPUI QAT integration tests (`crates/tray/tests/gpui_qat.rs`).
+
+- **GPU transcoding & CLI/MCP ergonomics** (`85d87bd`): Added GPU-accelerated transcoding (`crates/transcoder/src/gpu.rs`) alongside CLI and MCP server usability improvements.
+
+- **Static-first frontend SDKs** (`85d87bd`, `c8cf1cc`): Updated `@image-bucket/core`, `@image-bucket/react`, `@image-bucket/solid`, and `@image-bucket/svelte` for static-first image resolution, added workspace `packages/package.json`, and documented SolidJS and Svelte examples in `README.md`.
+
+- **CI & release workflows** (`4d1116a`, `dd2ed4c`): Added GitHub Actions CI (`.github/workflows/ci.yml`) and macOS/Windows release workflows (`.github/workflows/release.yml`), including `nasm` installation for `rav1e` on `x86_64` runners, and tagged `v0.1.0-alpha-0`.

@@ -179,21 +179,20 @@ impl GpuResizer {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: None,
             force_fallback_adapter: false,
-        }))?;
+        }))
+        .ok()?;
 
         let info = adapter.get_info();
         let adapter_name = format!("{} {:?}", info.name, info.backend);
 
         let limits = adapter.limits();
-        let (device, queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("image-bucket-transcoder-gpu"),
-                required_features: wgpu::Features::empty(),
-                required_limits: limits,
-                memory_hints: wgpu::MemoryHints::Performance,
-            },
-            None,
-        ))
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("image-bucket-transcoder-gpu"),
+            required_features: wgpu::Features::empty(),
+            required_limits: limits,
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+        }))
         .ok()?;
 
         let max_storage_binding_size = u64::from(device.limits().max_storage_buffer_binding_size);
@@ -405,7 +404,7 @@ impl GpuResizer {
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
         });
-        self.device.poll(wgpu::Maintain::Wait);
+        let _ = self.device.poll(wgpu::PollType::Wait);
         rx.recv().ok()?.ok()?;
 
         let data = slice.get_mapped_range().to_vec();
