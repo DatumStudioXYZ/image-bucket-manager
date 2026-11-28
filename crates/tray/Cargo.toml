@@ -6,3 +6,16 @@ edition = "2024"
 [dependencies]
 gpui = { version = "0.2.2", features = ["runtime_shaders"] }
 tray-icon = "0.27.0"
+image-bucket-core = { path = "../core" }
+image-bucket-transcoder = { path = "../transcoder" }
+image-bucket-uploader = { path = "../uploader" }
+image-bucket-svg = { path = "../svg-sprite" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+gpui = { version = "0.2.2", features = ["runtime_shaders", "test-support"] }
+image = { workspace = true }

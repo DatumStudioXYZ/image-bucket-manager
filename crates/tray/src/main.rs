@@ -1,15 +1,10 @@
-mod model;
-mod state;
-mod tray;
-mod views;
-
 use std::time::Duration;
 
 use gpui::*;
+use image_bucket_tray::state::{AppState, GlobalAppState};
+use image_bucket_tray::tray;
+use image_bucket_tray::views::TrayAppView;
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
-
-use crate::state::{AppState, GlobalAppState};
-use crate::views::TrayAppView;
 
 const POPOVER_WIDTH: f32 = 460.0;
 const POPOVER_HEIGHT: f32 = 620.0;
@@ -19,9 +14,11 @@ impl Global for TrayHandle {}
 
 fn open_popover_window(anchor: Option<tray_icon::Rect>, cx: &mut App) {
     let (display_id, bounds) = if let Some(rect) = anchor {
-        // tray-icon reports physical pixels; macOS menu bar height is ~22-24pt
-        // (~44-48px on 2x Retina displays, ~22-24px on 1x displays).
-        let scale = if rect.size.height > 32 { 2.0_f64 } else { 1.0_f64 };
+        let scale = if rect.size.height > 32 {
+            2.0_f64
+        } else {
+            1.0_f64
+        };
         let logical_x = (rect.position.x / scale) as f32;
         let logical_y = (rect.position.y / scale) as f32;
         let logical_w = (rect.size.width as f64 / scale) as f32;
@@ -55,7 +52,6 @@ fn open_popover_window(anchor: Option<tray_icon::Rect>, cx: &mut App) {
             let disp_y = f32::from(db.origin.y);
             let disp_w = f32::from(db.size.width);
 
-            // GPUI WindowOptions bounds are display-local when display_id is set.
             let local_x = logical_x - disp_x;
             let local_y = logical_y - disp_y;
 
@@ -117,7 +113,6 @@ fn main() {
         let app_state = cx.new(|_| AppState::new());
         cx.set_global(GlobalAppState(app_state.clone()));
 
-        // Create the native macOS menu bar icon and keep it alive in a Global.
         match tray::create_tray_icon() {
             Ok(icon) => cx.set_global(TrayHandle(icon)),
             Err(err) => {
@@ -145,19 +140,6 @@ fn main() {
                     }
                 }
             }
-        })
-        .detach();
-
-        // Background simulation loop: keeps running even when the popover is closed.
-        cx.spawn(async move |cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(450))
-                .await;
-            let _ = app_state.update(cx, |state, cx| {
-                if state.tick_simulation() {
-                    cx.notify();
-                }
-            });
         })
         .detach();
     });

@@ -12,7 +12,6 @@ pub fn render_upload_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> i
     let selected = s.selected_bucket().clone();
     let jobs = s.jobs.clone();
     let sprites = s.sprites.clone();
-    let sim_fail = s.simulate_derivative_failure;
 
     div()
         .flex()
@@ -29,7 +28,7 @@ pub fn render_upload_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> i
                 .items_center()
                 .justify_center()
                 .gap_1p5()
-                .h(px(148.0))
+                .h(px(120.0))
                 .w_full()
                 .rounded_lg()
                 .border_2()
@@ -43,8 +42,7 @@ pub fn render_upload_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> i
                     let dropped = paths.paths().to_vec();
                     this.state.update(cx, |s, cx| {
                         s.is_dragging_over = false;
-                        s.enqueue_drop(dropped);
-                        cx.notify();
+                        s.enqueue_drop(dropped, cx);
                     });
                 }))
                 .child(
@@ -68,51 +66,6 @@ pub fn render_upload_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> i
                         .text_xs()
                         .text_color(rgb(0x71717a))
                         .child("Originals preserved · Rasters → AVIF/WebP (480/960/1440) · SVGs → batch sprite"),
-                )
-                .child(
-                    div()
-                        .mt_2()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("demo-mixed-drop")
-                                .px_2p5()
-                                .py_1()
-                                .rounded_md()
-                                .bg(rgb(ACCENT))
-                                .text_xs()
-                                .text_color(gpui::white())
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.state.update(cx, |s, cx| {
-                                        s.enqueue_demo_mixed_batch();
-                                        cx.notify();
-                                    });
-                                }))
-                                .child("Simulate Mixed Drop (PDF + PNG + 2 SVGs)"),
-                        )
-                        .child(
-                            div()
-                                .id("toggle-sim-fail")
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(rgb(BORDER))
-                                .bg(rgb(BG_ELEVATED))
-                                .text_xs()
-                                .text_color(if sim_fail { rgb(0xfca5a5) } else { rgb(TEXT_MUTED) })
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.state.update(cx, |s, cx| {
-                                        s.simulate_derivative_failure = !s.simulate_derivative_failure;
-                                        cx.notify();
-                                    });
-                                }))
-                                .child(if sim_fail { "Fail 1 variant: ON" } else { "Fail 1 variant: OFF" }),
-                        ),
                 ),
         )
         // Queue list
@@ -133,7 +86,7 @@ pub fn render_upload_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> i
                             .py_8()
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
-                            .child("No uploads yet. Drop files above or click Simulate Mixed Drop."),
+                            .child("No uploads yet. Drop files above to upload to your bucket."),
                     )
                 })
                 .children(sprites.into_iter().map(|sp| render_sprite_row(sp, cx)))
@@ -175,16 +128,11 @@ fn render_sprite_row(sprite: BatchSpriteJob, cx: &mut Context<TrayAppView>) -> A
                                 .text_color(rgb(0xc7d2fe))
                                 .child("SPRITE"),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .child(format!(
-                                    "Batch #{} Sprite ({} SVGs)",
-                                    sprite.batch_id,
-                                    sprite.source_svgs.len()
-                                )),
-                        ),
+                        .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child(format!(
+                            "Batch #{} Sprite ({} SVGs)",
+                            sprite.batch_id,
+                            sprite.source_svgs.len()
+                        ))),
                 )
                 .child(
                     div()
@@ -198,25 +146,32 @@ fn render_sprite_row(sprite: BatchSpriteJob, cx: &mut Context<TrayAppView>) -> A
                                 .child(status.label()),
                         )
                         .when(status.is_active(), |el| {
-                            el.child(action_chip("Cancel", ("cancel-sp", sid as usize), cx.listener(
-                                move |this, _, _, cx| {
+                            el.child(action_chip(
+                                "Cancel",
+                                ("cancel-sp", sid as usize),
+                                cx.listener(move |this, _, _, cx| {
                                     this.state.update(cx, |s, cx| {
                                         s.cancel_sprite(sid);
                                         cx.notify();
                                     });
-                                },
-                            )))
+                                }),
+                            ))
                         })
-                        .when(status == JobStatus::Failed || status == JobStatus::Cancelled, |el| {
-                            el.child(action_chip("Retry", ("retry-sp", sid as usize), cx.listener(
-                                move |this, _, _, cx| {
-                                    this.state.update(cx, |s, cx| {
-                                        s.retry_sprite(sid);
-                                        cx.notify();
-                                    });
-                                },
-                            )))
-                        }),
+                        .when(
+                            status == JobStatus::Failed || status == JobStatus::Cancelled,
+                            |el| {
+                                el.child(action_chip(
+                                    "Retry",
+                                    ("retry-sp", sid as usize),
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.state.update(cx, |s, cx| {
+                                            s.retry_sprite(sid, cx);
+                                            cx.notify();
+                                        });
+                                    }),
+                                ))
+                            },
+                        ),
                 ),
         )
         .child(
@@ -309,24 +264,28 @@ fn render_job_row(job: FileJob, cx: &mut Context<TrayAppView>) -> AnyElement {
                                 .child(overall.label()),
                         )
                         .when(can_cancel, |el| {
-                            el.child(action_chip("Cancel", ("cancel-job", job_id as usize), cx.listener(
-                                move |this, _, _, cx| {
+                            el.child(action_chip(
+                                "Cancel",
+                                ("cancel-job", job_id as usize),
+                                cx.listener(move |this, _, _, cx| {
                                     this.state.update(cx, |s, cx| {
                                         s.cancel_job(job_id);
                                         cx.notify();
                                     });
-                                },
-                            )))
+                                }),
+                            ))
                         })
                         .when(can_retry, |el| {
-                            el.child(action_chip("Retry", ("retry-job", job_id as usize), cx.listener(
-                                move |this, _, _, cx| {
+                            el.child(action_chip(
+                                "Retry",
+                                ("retry-job", job_id as usize),
+                                cx.listener(move |this, _, _, cx| {
                                     this.state.update(cx, |s, cx| {
-                                        s.retry_job(job_id);
+                                        s.retry_job(job_id, cx);
                                         cx.notify();
                                     });
-                                },
-                            )))
+                                }),
+                            ))
                         }),
                 ),
         )
@@ -386,7 +345,9 @@ fn render_job_row(job: FileJob, cx: &mut Context<TrayAppView>) -> AnyElement {
                                     .items_center()
                                     .justify_between()
                                     .text_xs()
-                                    .child(div().text_color(rgb(TEXT_PRIMARY)).child(d.label.clone()))
+                                    .child(
+                                        div().text_color(rgb(TEXT_PRIMARY)).child(d.label.clone()),
+                                    )
                                     .child(
                                         div()
                                             .flex()
@@ -406,7 +367,7 @@ fn render_job_row(job: FileJob, cx: &mut Context<TrayAppView>) -> AnyElement {
                                                         ("retry-out", did as usize),
                                                         cx.listener(move |this, _, _, cx| {
                                                             this.state.update(cx, |s, cx| {
-                                                                s.retry_output(job_id, did);
+                                                                s.retry_output(job_id, did, cx);
                                                                 cx.notify();
                                                             });
                                                         }),

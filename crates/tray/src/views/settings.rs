@@ -36,7 +36,7 @@ pub fn render_settings(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> imp
                             div()
                                 .text_xs()
                                 .text_color(rgb(TEXT_MUTED))
-                                .child("Prototype mode · dummy credentials · simulated tests"),
+                                .child("Connected to S3 / R2 bucket backend"),
                         ),
                 )
                 .child(
@@ -56,7 +56,7 @@ pub fn render_settings(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> imp
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.state.update(cx, |s, cx| {
-                                        s.add_dummy_bucket();
+                                        s.add_bucket();
                                         cx.notify();
                                     });
                                 }))
@@ -99,7 +99,11 @@ pub fn render_settings(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> imp
                         .rounded_md()
                         .bg(rgb(BG_SURFACE))
                         .border_1()
-                        .border_color(if b.is_default { rgb(ACCENT) } else { rgb(BORDER) })
+                        .border_color(if b.is_default {
+                            rgb(ACCENT)
+                        } else {
+                            rgb(BORDER)
+                        })
                         .child(
                             div()
                                 .flex()
@@ -138,11 +142,12 @@ pub fn render_settings(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> imp
                                             ("edit-b", bid as usize),
                                             cx.listener(move |this, _, _, cx| {
                                                 this.state.update(cx, |s, cx| {
-                                                    s.editing_bucket_id = if s.editing_bucket_id == Some(bid) {
-                                                        None
-                                                    } else {
-                                                        Some(bid)
-                                                    };
+                                                    s.editing_bucket_id =
+                                                        if s.editing_bucket_id == Some(bid) {
+                                                            None
+                                                        } else {
+                                                            Some(bid)
+                                                        };
                                                     cx.notify();
                                                 });
                                             }),
@@ -164,24 +169,18 @@ pub fn render_settings(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> imp
                                             ("test-b", bid as usize),
                                             cx.listener(move |this, _, _, cx| {
                                                 this.state.update(cx, |s, cx| {
-                                                    s.test_bucket_connection(bid);
-                                                    cx.notify();
+                                                    s.test_bucket_connection(bid, cx);
                                                 });
                                             }),
                                         )),
                                 ),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
-                                .child(format!(
-                                    "Bucket: {} · Region: {} · Prefix: {}",
-                                    b.bucket_name,
-                                    b.region,
-                                    b.prefix.as_deref().unwrap_or("(none)")
-                                )),
-                        )
+                        .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(format!(
+                            "Bucket: {} · Region: {} · Prefix: {}",
+                            b.bucket_name,
+                            b.region,
+                            b.prefix.as_deref().unwrap_or("(none)")
+                        )))
                         .when_some(b.last_test.clone(), |el, outcome| {
                             let (color, text) = match outcome {
                                 TestOutcome::Testing => (rgb(TEXT_MUTED), "Testing…".to_string()),
@@ -201,7 +200,10 @@ pub fn render_settings(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> imp
                                     .flex_col()
                                     .gap_1()
                                     .text_xs()
-                                    .child(field_row("Endpoint", b.endpoint.as_deref().unwrap_or("AWS S3 default")))
+                                    .child(field_row(
+                                        "Endpoint",
+                                        b.endpoint.as_deref().unwrap_or("AWS S3 default"),
+                                    ))
                                     .child(field_row("Access Key ID", &b.access_key_id))
                                     .child(field_row("Secret Key", &b.secret_masked))
                                     .child(field_row(

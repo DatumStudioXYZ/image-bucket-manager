@@ -68,13 +68,13 @@ impl JobStatus {
 pub struct OutputItem {
     pub id: u64,
     pub label: String,
+    pub width: u32,
+    pub format: String,
     pub key: String,
     pub status: JobStatus,
     /// `None` renders an indeterminate progress indicator.
     pub progress: Option<f32>,
     pub error: Option<String>,
-    /// Prototype-only: simulate a failure on the first attempt to exercise retry.
-    pub fail_once: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -123,12 +123,18 @@ impl FileJob {
 
     pub fn has_failure(&self) -> bool {
         self.original_status == JobStatus::Failed
-            || self.derivatives.iter().any(|d| d.status == JobStatus::Failed)
+            || self
+                .derivatives
+                .iter()
+                .any(|d| d.status == JobStatus::Failed)
     }
 
     pub fn original_succeeded_but_derivative_failed(&self) -> bool {
         self.original_status == JobStatus::Done
-            && self.derivatives.iter().any(|d| d.status == JobStatus::Failed)
+            && self
+                .derivatives
+                .iter()
+                .any(|d| d.status == JobStatus::Failed)
     }
 
     pub fn has_pending_or_active(&self) -> bool {
@@ -169,7 +175,12 @@ impl FileJob {
     pub fn destination_display(&self) -> String {
         match &self.destination_prefix {
             Some(prefix) if !prefix.is_empty() => {
-                format!("{} ({}/{})", self.destination_name, self.destination_bucket, prefix.trim_end_matches('/'))
+                format!(
+                    "{} ({}/{})",
+                    self.destination_name,
+                    self.destination_bucket,
+                    prefix.trim_end_matches('/')
+                )
             }
             _ => format!("{} ({})", self.destination_name, self.destination_bucket),
         }
@@ -181,6 +192,7 @@ pub struct BatchSpriteJob {
     pub id: u64,
     pub batch_id: u64,
     pub source_svgs: Vec<String>,
+    pub source_svg_paths: Vec<PathBuf>,
     pub destination_id: u64,
     pub destination_name: String,
     pub destination_bucket: String,
@@ -207,6 +219,7 @@ pub struct BucketProfile {
     pub region: String,
     pub endpoint: Option<String>,
     pub access_key_id: String,
+    pub secret_key: String,
     pub secret_masked: String,
     pub session_token: Option<String>,
     pub is_default: bool,
@@ -217,7 +230,11 @@ impl BucketProfile {
     pub fn key_for(&self, relative: &str) -> String {
         match &self.prefix {
             Some(p) if !p.trim().is_empty() => {
-                format!("{}/{}", p.trim().trim_matches('/'), relative.trim_start_matches('/'))
+                format!(
+                    "{}/{}",
+                    p.trim().trim_matches('/'),
+                    relative.trim_start_matches('/')
+                )
             }
             _ => relative.trim_start_matches('/').to_string(),
         }
@@ -258,39 +275,34 @@ pub struct BucketAssets {
 pub const RASTER_PRESET_WIDTHS: [u32; 3] = [480, 960, 1440];
 
 /// Build the responsive AVIF/WebP derivative list for a raster image,
-/// skipping widths >= `simulated_source_width` (no upscaling).
+/// skipping widths >= `source_width` (no upscaling).
 pub fn build_raster_derivatives(
     base_name: &str,
     bucket: &BucketProfile,
-    simulated_source_width: u32,
+    source_width: u32,
     next_id: &mut u64,
-    fail_one_derivative: bool,
 ) -> Vec<OutputItem> {
     let mut items = Vec::new();
-    let mut armed_failure = fail_one_derivative;
 
     for width in RASTER_PRESET_WIDTHS {
-        if width >= simulated_source_width {
+        if width >= source_width {
             continue;
         }
         for fmt in ["avif", "webp"] {
             *next_id += 1;
             let label = format!("{width}w.{fmt}");
-            let key = bucket.key_for(&format!("derivatives/{base_name}/{base_name}-{width}w.{fmt}"));
-            let fail_once = if armed_failure && width == 960 && fmt == "webp" {
-                armed_failure = false;
-                true
-            } else {
-                false
-            };
+            let key = bucket.key_for(&format!(
+                "derivatives/{base_name}/{base_name}-{width}w.{fmt}"
+            ));
             items.push(OutputItem {
                 id: *next_id,
                 label,
+                width,
+                format: fmt.to_string(),
                 key,
                 status: JobStatus::Queued,
                 progress: Some(0.0),
                 error: None,
-                fail_once,
             });
         }
     }
@@ -303,7 +315,10 @@ mod tests {
 
     #[test]
     fn classifies_file_kinds() {
-        assert_eq!(FileKind::from_path(Path::new("report.pdf")), FileKind::Ordinary);
+        assert_eq!(
+            FileKind::from_path(Path::new("report.pdf")),
+            FileKind::Ordinary
+        );
         assert_eq!(FileKind::from_path(Path::new("hero.PNG")), FileKind::Raster);
         assert_eq!(FileKind::from_path(Path::new("icon.svg")), FileKind::Svg);
     }
@@ -318,20 +333,20 @@ mod tests {
             region: "auto".into(),
             endpoint: None,
             access_key_id: "DUMMY".into(),
+            secret_key: "SECRET".into(),
             secret_masked: "••••".into(),
             session_token: None,
             is_default: true,
             last_test: None,
         };
         let mut id = 0;
-        let small = build_raster_derivatives("thumb", &bucket, 800, &mut id, false);
+        let small = build_raster_derivatives("thumb", &bucket, 800, &mut id);
         assert_eq!(small.len(), 2); // only 480w avif + webp
         assert_eq!(small[0].label, "480w.avif");
         assert_eq!(small[1].label, "480w.webp");
 
-        let large = build_raster_derivatives("hero", &bucket, 2400, &mut id, true);
+        let large = build_raster_derivatives("hero", &bucket, 2400, &mut id);
         assert_eq!(large.len(), 6); // 480, 960, 1440 x (avif, webp)
-        assert!(large.iter().any(|d| d.fail_once));
     }
 
     #[test]
@@ -353,11 +368,12 @@ mod tests {
             derivatives: vec![OutputItem {
                 id: 2,
                 label: "480w.webp".into(),
+                width: 480,
+                format: "webp".into(),
                 key: "derivatives/hero/hero-480w.webp".into(),
                 status: JobStatus::Failed,
                 progress: Some(0.5),
                 error: Some("Encoder timeout".into()),
-                fail_once: false,
             }],
             expanded: false,
         };

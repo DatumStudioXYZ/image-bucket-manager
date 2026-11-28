@@ -161,7 +161,11 @@ impl TrayAppView {
                             .text_xs()
                             .cursor_pointer()
                             .border_1()
-                            .border_color(if is_settings { rgb(ACCENT) } else { rgb(BORDER) })
+                            .border_color(if is_settings {
+                                rgb(ACCENT)
+                            } else {
+                                rgb(BORDER)
+                            })
                             .bg(if is_settings {
                                 rgb(0x1e3a5f)
                             } else {
@@ -229,22 +233,16 @@ impl TrayAppView {
                                                 .text_color(rgb(TEXT_PRIMARY))
                                                 .child(b.name.clone()),
                                         )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .child(match &b.prefix {
-                                                    Some(p) => format!("{}/{}", b.bucket_name, p),
-                                                    None => b.bucket_name.clone(),
-                                                }),
-                                        ),
+                                        .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(
+                                            match &b.prefix {
+                                                Some(p) => format!("{}/{}", b.bucket_name, p),
+                                                None => b.bucket_name.clone(),
+                                            },
+                                        )),
                                 )
                                 .when(b.is_default, |d| {
                                     d.child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(ACCENT))
-                                            .child("Default"),
+                                        div().text_xs().text_color(rgb(ACCENT)).child("Default"),
                                     )
                                 })
                         })),
@@ -269,8 +267,18 @@ impl TrayAppView {
                 div()
                     .flex()
                     .gap_1()
-                    .child(self.tab_button("Upload", MainTab::Upload, active == MainTab::Upload, cx))
-                    .child(self.tab_button("Assets", MainTab::Assets, active == MainTab::Assets, cx)),
+                    .child(self.tab_button(
+                        "Upload",
+                        MainTab::Upload,
+                        active == MainTab::Upload,
+                        cx,
+                    ))
+                    .child(self.tab_button(
+                        "Assets",
+                        MainTab::Assets,
+                        active == MainTab::Assets,
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -358,8 +366,12 @@ impl Render for TrayAppView {
                     .child(match screen {
                         Screen::Settings => settings::render_settings(self, cx).into_any_element(),
                         Screen::Main => match active_tab {
-                            MainTab::Upload => upload::render_upload_tab(self, cx).into_any_element(),
-                            MainTab::Assets => assets::render_assets_tab(self, cx).into_any_element(),
+                            MainTab::Upload => {
+                                upload::render_upload_tab(self, cx).into_any_element()
+                            }
+                            MainTab::Assets => {
+                                assets::render_assets_tab(self, cx).into_any_element()
+                            }
                         },
                     }),
             )

@@ -1,9 +1,7 @@
 use gpui::prelude::*;
 use gpui::*;
 
-use crate::views::{
-    BG_ELEVATED, BG_SURFACE, BORDER, RED, TEXT_MUTED, TEXT_PRIMARY, TrayAppView,
-};
+use crate::views::{BG_ELEVATED, BG_SURFACE, BORDER, RED, TEXT_MUTED, TEXT_PRIMARY, TrayAppView};
 
 pub fn render_assets_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> impl IntoElement {
     let s = view.state.read(cx);
@@ -38,26 +36,6 @@ pub fn render_assets_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> i
                         .gap_1p5()
                         .child(
                             div()
-                                .id("assets-sim-error")
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(rgb(BG_ELEVATED))
-                                .border_1()
-                                .border_color(rgb(BORDER))
-                                .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.state.update(cx, |s, cx| {
-                                        s.toggle_assets_load_error();
-                                        cx.notify();
-                                    });
-                                }))
-                                .child("Toggle Error"),
-                        )
-                        .child(
-                            div()
                                 .id("assets-refresh")
                                 .px_2()
                                 .py_1()
@@ -70,8 +48,7 @@ pub fn render_assets_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> i
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.state.update(cx, |s, cx| {
-                                        s.refresh_assets();
-                                        cx.notify();
+                                        s.refresh_assets(cx);
                                     });
                                 }))
                                 .child("Refresh"),
@@ -125,12 +102,9 @@ pub fn render_assets_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> i
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .child("No uploaded assets in this bucket yet"),
                                 )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .child("Drop files in the Upload tab to see them appear here."),
-                                ),
+                                .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(
+                                    "Drop files in the Upload tab to see them appear here.",
+                                )),
                         )
                     })
                     // Sprites (listed once per batch)
@@ -167,15 +141,9 @@ pub fn render_assets_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> i
                                             .text_color(rgb(TEXT_PRIMARY))
                                             .child(sp.name),
                                     )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .child(format!(
-                                                "{} · {} symbols",
-                                                sp.batch_label, sp.symbol_count
-                                            )),
-                                    ),
+                                    .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(
+                                        format!("{} · {} symbols", sp.batch_label, sp.symbol_count),
+                                    )),
                             )
                     }))
                     // Originals with grouped AVIF/WebP variants
@@ -227,23 +195,18 @@ pub fn render_assets_tab(view: &TrayAppView, cx: &mut Context<TrayAppView>) -> i
                                     ),
                             )
                             .when(!orig.variants.is_empty(), |v_el| {
-                                v_el.child(
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .gap_1()
-                                        .pl_1()
-                                        .children(orig.variants.into_iter().map(|v| {
-                                            div()
-                                                .px_1p5()
-                                                .py_0p5()
-                                                .rounded_sm()
-                                                .bg(rgb(BG_ELEVATED))
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .child(format!("{} ({})", v.label, v.size_label))
-                                        })),
-                                )
+                                v_el.child(div().flex().flex_wrap().gap_1().pl_1().children(
+                                    orig.variants.into_iter().map(|v| {
+                                        div()
+                                            .px_1p5()
+                                            .py_0p5()
+                                            .rounded_sm()
+                                            .bg(rgb(BG_ELEVATED))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(format!("{} ({})", v.label, v.size_label))
+                                    }),
+                                ))
                             })
                     })),
             )

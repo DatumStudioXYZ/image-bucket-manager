@@ -51,7 +51,6 @@ fn make_upload_icon() -> Icon {
 pub fn create_tray_icon() -> Result<TrayIcon, tray_icon::Error> {
     TrayIconBuilder::new()
         .with_tooltip("Image Bucket Uploader")
-        .with_icon(make_upload_icon())
-        .with_icon_as_template(true)
+        .with_icon_templated(make_upload_icon())
         .build()
 }
