@@ -149,6 +149,8 @@ If `.im.toml` is already in `--dir`, you only need the credentials in `env`.
 
 `@image-bucket/core` (plus `@image-bucket/react`, `@image-bucket/solid`, `@image-bucket/svelte`) supports passing a build-time `manifest` so URLs, `<picture>` sources, and metadata resolve synchronously with zero runtime lookups:
 
+### React
+
 ```tsx
 import { ImageClientProvider, Image } from "@image-bucket/react";
 import manifest from "./image-manifest.json";
@@ -160,4 +162,35 @@ export function App() {
     </ImageClientProvider>
   );
 }
+```
+
+### SolidJS
+
+```tsx
+import { ImageClientProvider, Image } from "@image-bucket/solid";
+import manifest from "./image-manifest.json";
+
+export function App() {
+  return (
+    <ImageClientProvider baseUrl="https://images.example.com" manifest={manifest}>
+      <Image base="hero" size="large" formats={["avif", "webp"]} alt="Hero" />
+    </ImageClientProvider>
+  );
+}
+```
+
+### Svelte
+
+```svelte
+<script lang="ts">
+  import { setClient, Image } from "@image-bucket/svelte";
+  import manifest from "./image-manifest.json";
+
+  setClient({
+    baseUrl: "https://images.example.com",
+    manifest,
+  });
+</script>
+
+<Image base="hero" size="large" formats={["avif", "webp"]} alt="Hero" />
 ```
