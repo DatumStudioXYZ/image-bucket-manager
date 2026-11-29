@@ -49,8 +49,10 @@ fn make_upload_icon() -> Icon {
 }
 
 pub fn create_tray_icon() -> Result<TrayIcon, tray_icon::Error> {
-    TrayIconBuilder::new()
-        .with_tooltip("Image Bucket Uploader")
-        .with_icon_templated(make_upload_icon())
-        .build()
+    let builder = TrayIconBuilder::new().with_tooltip("Image Bucket Uploader");
+    #[cfg(target_os = "macos")]
+    let builder = builder.with_icon_templated(make_upload_icon());
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.with_icon(make_upload_icon());
+    builder.build()
 }
