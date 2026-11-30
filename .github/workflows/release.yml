@@ -58,6 +58,7 @@ jobs:
             tar -C target/release -czf "dist/${PKG_NAME}.tar.gz" "${BIN}"
             echo "Packaged dist/${PKG_NAME}.tar.gz"
           done
+          bash scripts/package-macos-dmg.sh
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -92,7 +93,7 @@ jobs:
       - name: Generate SHA256SUMS.txt
         run: |
           cd artifacts
-          find . -type f \( -name "*.tar.gz" -o -name "*.zip" \) -print0 | xargs -0 sha256sum > ../SHA256SUMS.txt
+          find . -type f \( -name "*.tar.gz" -o -name "*.zip" -o -name "*.dmg" \) -print0 | xargs -0 sha256sum > ../SHA256SUMS.txt
           echo "Generated SHA256SUMS.txt" && cat ../SHA256SUMS.txt
 
       - name: Create Release and Upload Assets
@@ -103,6 +104,7 @@ jobs:
           files: |
             artifacts/**/*.tar.gz
             artifacts/**/*.zip
+            artifacts/**/*.dmg
             SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
